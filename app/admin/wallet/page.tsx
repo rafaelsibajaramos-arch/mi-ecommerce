@@ -8,6 +8,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
+import { adminFetch } from "../../../lib/adminFetch";
 import { supabase } from "../../../lib/supabase";
 
 type ProfileRow = {
@@ -17,17 +18,8 @@ type ProfileRow = {
   balance: number | null;
 };
 
-type TransactionRow = {
-  id: string;
-  user_id: string | null;
-  type: string | null;
-  amount: number | null;
-  created_at: string | null;
-  note?: string | null;
-  description?: string | null;
-};
-
 type FormattedTransaction = {
+  reversible: boolean;
   id: string;
   user_id: string | null;
   email: string;
@@ -140,11 +132,6 @@ function normalizeType(type: string | null) {
   return normalized || "movement";
 }
 
-// Indica si una transacción corresponde a una recarga.
-function isRechargeType(type: string | null) {
-  return normalizeType(type) === "credit";
-}
-
 // Devuelve la etiqueta legible del tipo de transacción.
 function getTransactionLabel(type: string) {
   const normalized = normalizeType(type);
@@ -171,6 +158,43 @@ function getTransactionClasses(type: string) {
 }
 
 // Panel administrativo para gestionar saldo manual y revisar el historial de movimientos.
+type HistoryPage = { rows: FormattedTransaction[]; total: number };
+const emptyPage: HistoryPage = { rows: [], total: 0 };
+
+function useWalletPage(credits: boolean, page: number, email: string, from: string, to: string, revision: number) {
+  const [history, setHistory] = useState<HistoryPage>(emptyPage);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const enabled = credits || !!email.trim();
+
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const result = await adminFetch<HistoryPage>("/api/admin/wallet/history",
+          { credits, page, email, from, to }, signal);
+        if (!signal.aborted) setHistory(result);
+      } catch (err) {
+        if (signal.aborted) return;
+        setHistory(emptyPage);
+        setError(err instanceof Error ? err.message : "Error al cargar movimientos.");
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }, email.trim() ? 350 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [credits, page, email, from, to, revision, enabled]);
+
+  return { ...(enabled ? history : emptyPage), loading: enabled && loading, error: enabled ? error : "" };
+}
+
 export default function AdminWalletPage() {
   const clientSectionRef = useRef<HTMLDivElement | null>(null);
   const rechargeSectionRef = useRef<HTMLDivElement | null>(null);
@@ -191,10 +215,8 @@ export default function AdminWalletPage() {
   const [clientSearch, setClientSearch] = useState("");
   const [clientPage, setClientPage] = useState(1);
 
-  const [allTransactions, setAllTransactions] = useState<
-    FormattedTransaction[]
-  >([]);
-  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [revision, setRevision] = useState(0);
+  const loadTransactions = () => setRevision((value) => value + 1);
   const [submitting, setSubmitting] = useState(false);
   const [revertingId, setRevertingId] = useState<string | null>(null);
 
@@ -248,100 +270,10 @@ export default function AdminWalletPage() {
     setLoadingClients(false);
   }, []);
 
-  const loadTransactions = useCallback(async () => {
-    setLoadingHistory(true);
-
-    const transactionsResult = await supabase
-      .from("wallet_transactions")
-      .select("id, user_id, type, amount, created_at, note, description")
-      .order("created_at", { ascending: false });
-
-    if (transactionsResult.error) {
-      setAllTransactions([]);
-      setLoadingHistory(false);
-      return;
-    }
-
-    const rawTransactions =
-      (transactionsResult.data as TransactionRow[] | null) || [];
-
-    const manualTransactions = rawTransactions.filter((transaction) => {
-      const text = `${transaction.note || ""} ${transaction.description || ""}`
-        .toLowerCase()
-        .normalize("NFKD")
-        .replace(/[\u0300-\u036f]/g, "");
-
-      const looksAutomaticTopup =
-        text.includes("recarga automatica") ||
-        text.includes("bre-b") ||
-        text.includes("breb-") ||
-        text.includes("llaves") ||
-        text.includes("wompi");
-
-      return !looksAutomaticTopup;
-    });
-
-    const userIds = Array.from(
-      new Set(manualTransactions.map((item) => item.user_id).filter(Boolean))
-    ) as string[];
-
-    let profilesData: ProfileRow[] = [];
-    if (userIds.length > 0) {
-      const { data } = await supabase
-        .from("profiles")
-        .select("id, email, full_name, balance")
-        .in("id", userIds);
-
-      profilesData = (data as ProfileRow[]) || [];
-    }
-
-    const profileMap = new Map<string, ProfileRow>();
-    profilesData.forEach((profile) => {
-      profileMap.set(profile.id, profile);
-    });
-
-    const formatted = manualTransactions
-      .map((transaction) => {
-        const profile = transaction.user_id
-          ? profileMap.get(transaction.user_id)
-          : null;
-
-        return {
-          id: transaction.id,
-          user_id: transaction.user_id,
-          email: profile?.email || "Sin correo",
-          full_name: profile?.full_name || null,
-          type: transaction.type || "movement",
-          amount: Number(transaction.amount || 0),
-          created_at: transaction.created_at || "",
-          note: transaction.note || null,
-          description: transaction.description || null,
-          source: "manual",
-        } satisfies FormattedTransaction;
-      })
-      .sort((a, b) => {
-        return (
-          new Date(b.created_at || 0).getTime() -
-          new Date(a.created_at || 0).getTime()
-        );
-      });
-
-    setAllTransactions(formatted);
-    setRechargePage(1);
-    setTransactionPage(1);
-    setLoadingHistory(false);
-  }, []);
-
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadTransactions();
-      void loadProfiles();
-    }, 0);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [loadProfiles, loadTransactions]);
+    const timer = window.setTimeout(() => { void loadProfiles(); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadProfiles]);
 
   useEffect(() => {
     if (!banner) return;
@@ -430,94 +362,13 @@ export default function AdminWalletPage() {
     clientWalletRows.length
   );
 
-  const rechargeTransactions = useMemo(() => {
-    return allTransactions.filter((tx) => isRechargeType(tx.type));
-  }, [allTransactions]);
-
-  const filteredRechargeTransactions = useMemo(() => {
-    return rechargeTransactions.filter((transaction) => {
-      const txDate = transaction.created_at
-        ? transaction.created_at.slice(0, 10)
-        : "";
-
-      const emailMatch =
-        !searchEmail.trim() ||
-        transaction.email
-          .toLowerCase()
-          .includes(searchEmail.trim().toLowerCase());
-
-      const startMatch = !startDate || (txDate && txDate >= startDate);
-      const endMatch = !endDate || (txDate && txDate <= endDate);
-
-      return emailMatch && startMatch && endMatch;
-    });
-  }, [rechargeTransactions, searchEmail, startDate, endDate]);
-
   const hasTransactionSearch = transactionSearchEmail.trim().length > 0;
-
-  const filteredClientTransactions = useMemo(() => {
-    if (!hasTransactionSearch) return [];
-
-    return allTransactions.filter((transaction) => {
-      const txDate = transaction.created_at
-        ? transaction.created_at.slice(0, 10)
-        : "";
-      const normalizedType = normalizeType(transaction.type);
-
-      const emailMatch = transaction.email
-        .toLowerCase()
-        .includes(transactionSearchEmail.trim().toLowerCase());
-
-      const startMatch =
-        !transactionStartDate || (txDate && txDate >= transactionStartDate);
-
-      const endMatch =
-        !transactionEndDate || (txDate && txDate <= transactionEndDate);
-
-      const validType =
-        normalizedType === "credit" || normalizedType === "debit";
-
-      return validType && emailMatch && startMatch && endMatch;
-    });
-  }, [
-    allTransactions,
-    hasTransactionSearch,
-    transactionSearchEmail,
-    transactionStartDate,
-    transactionEndDate,
-  ]);
-
-  const rechargeTotalPages = useMemo(() => {
-    return Math.max(
-      1,
-      Math.ceil(filteredRechargeTransactions.length / PAGE_SIZE)
-    );
-  }, [filteredRechargeTransactions.length]);
-
-  const transactionTotalPages = useMemo(() => {
-    return Math.max(
-      1,
-      Math.ceil(filteredClientTransactions.length / PAGE_SIZE)
-    );
-  }, [filteredClientTransactions.length]);
-
+  const recharge = useWalletPage(true, rechargePage, searchEmail, startDate, endDate, revision);
+  const movements = useWalletPage(false, transactionPage, transactionSearchEmail, transactionStartDate, transactionEndDate, revision);
+  const rechargeTotalPages = Math.max(1, Math.ceil(recharge.total / PAGE_SIZE));
+  const transactionTotalPages = Math.max(1, Math.ceil(movements.total / PAGE_SIZE));
   const effectiveRechargePage = Math.min(rechargePage, rechargeTotalPages);
-  const effectiveTransactionPage = Math.min(
-    transactionPage,
-    transactionTotalPages
-  );
-
-  const paginatedRechargeTransactions = useMemo(() => {
-    const start = (effectiveRechargePage - 1) * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
-    return filteredRechargeTransactions.slice(start, end);
-  }, [filteredRechargeTransactions, effectiveRechargePage]);
-
-  const paginatedClientTransactions = useMemo(() => {
-    const start = (effectiveTransactionPage - 1) * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
-    return filteredClientTransactions.slice(start, end);
-  }, [filteredClientTransactions, effectiveTransactionPage]);
+  const effectiveTransactionPage = Math.min(transactionPage, transactionTotalPages);
 
   const rechargePaginationItems = useMemo(() => {
     return buildPagination(effectiveRechargePage, rechargeTotalPages);
@@ -528,23 +379,23 @@ export default function AdminWalletPage() {
   }, [effectiveTransactionPage, transactionTotalPages]);
 
   const rechargePageStart =
-    filteredRechargeTransactions.length === 0
+    recharge.total === 0
       ? 0
       : (effectiveRechargePage - 1) * PAGE_SIZE + 1;
 
   const rechargePageEnd = Math.min(
     effectiveRechargePage * PAGE_SIZE,
-    filteredRechargeTransactions.length
+    recharge.total
   );
 
   const transactionPageStart =
-    filteredClientTransactions.length === 0
+    movements.total === 0
       ? 0
       : (effectiveTransactionPage - 1) * PAGE_SIZE + 1;
 
   const transactionPageEnd = Math.min(
     effectiveTransactionPage * PAGE_SIZE,
-    filteredClientTransactions.length
+    movements.total
   );
 
   // Aplica manualmente un crédito o un débito al cliente seleccionado.
@@ -573,78 +424,13 @@ export default function AdminWalletPage() {
       return;
     }
 
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("id, email, full_name, balance")
-      .eq("id", selectedClient.id)
-      .single();
-
-    if (profileError || !profile) {
-      setBanner({
-        kind: "error",
-        text: "Usuario no encontrado.",
+    const profile = selectedClient;
+    try {
+      await adminFetch("/api/admin/wallet/manual", {
+        userId: profile.id, type: movementType, amount: numericAmount,
       });
-      setSubmitting(false);
-      return;
-    }
-
-    const currentBalance = Number(profile.balance || 0);
-
-    if (movementType === "debit" && currentBalance < numericAmount) {
-      setBanner({
-        kind: "error",
-        text: `No se puede debitar ${formatMoney(
-          numericAmount
-        )} porque el cliente solo tiene ${formatMoney(currentBalance)}.`,
-      });
-      setSubmitting(false);
-      return;
-    }
-
-    const newBalance =
-      movementType === "credit"
-        ? currentBalance + numericAmount
-        : currentBalance - numericAmount;
-
-    const { error: updateError } = await supabase
-      .from("profiles")
-      .update({ balance: newBalance })
-      .eq("id", profile.id);
-
-    if (updateError) {
-      setBanner({
-        kind: "error",
-        text: "No se pudo actualizar el saldo.",
-      });
-      setSubmitting(false);
-      return;
-    }
-
-    const movementLabel =
-      movementType === "credit"
-        ? "Recarga manual desde admin"
-        : "Débito manual desde admin";
-
-    const { error: txError } = await supabase
-      .from("wallet_transactions")
-      .insert({
-        user_id: profile.id,
-        type: movementType,
-        amount: numericAmount,
-        note: movementLabel,
-        description: movementLabel,
-      });
-
-    if (txError) {
-      await supabase
-        .from("profiles")
-        .update({ balance: currentBalance })
-        .eq("id", profile.id);
-
-      setBanner({
-        kind: "error",
-        text: "No se pudo registrar el movimiento. Se restauró el saldo anterior.",
-      });
+    } catch (error) {
+      setBanner({ kind: "error", text: error instanceof Error ? error.message : "Error al registrar el movimiento." });
       setSubmitting(false);
       return;
     }
@@ -663,7 +449,8 @@ export default function AdminWalletPage() {
     setAmount("");
     setMovementType("credit");
 
-    await Promise.all([loadTransactions(), loadProfiles()]);
+    loadTransactions();
+    await loadProfiles();
     setSubmitting(false);
   }
 
@@ -677,122 +464,28 @@ export default function AdminWalletPage() {
       return;
     }
 
-    if (transaction.source === "bank_transfer") {
-      setBanner({
-        kind: "error",
-        text: "Las recargas automáticas por Bre-B / Llaves se gestionan desde /admin/recargas-automaticas.",
-      });
-      return;
-    }
-
+    if (!transaction.reversible || revertingId) return;
+    if (!window.confirm(`¿Descontar ${formatMoney(transaction.amount)} a ${transaction.email} por esta recarga manual?`)) return;
     setRevertingId(transaction.id);
     setBanner(null);
-
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("id, balance")
-      .eq("id", transaction.user_id)
-      .single();
-
-    if (profileError || !profile) {
-      setBanner({
-        kind: "error",
-        text: "No se encontró el perfil del cliente.",
+    try {
+      await adminFetch("/api/admin/wallet/manual", {
+        userId: transaction.user_id, type: "debit", reverseId: transaction.id,
       });
+    } catch (error) {
+      setBanner({ kind: "error", text: error instanceof Error ? error.message : "Error al revertir la recarga." });
       setRevertingId(null);
       return;
     }
-
-    const currentBalance = Number(profile.balance || 0);
-    const rechargeAmount = Math.abs(Number(transaction.amount || 0));
-
-    if (currentBalance < rechargeAmount) {
-      setBanner({
-        kind: "error",
-        text: `No se puede revertir esta recarga porque el cliente solo tiene ${formatMoney(
-          currentBalance
-        )}.`,
-      });
-      setRevertingId(null);
-      return;
-    }
-
-    const newBalance = currentBalance - rechargeAmount;
-
-    const { error: updateError } = await supabase
-      .from("profiles")
-      .update({ balance: newBalance })
-      .eq("id", transaction.user_id);
-
-    if (updateError) {
-      setBanner({
-        kind: "error",
-        text: "No se pudo descontar el saldo del cliente.",
-      });
-      setRevertingId(null);
-      return;
-    }
-
-    const reverseLabel = "Reversa manual de recarga";
-
-    const { data: debitInserted, error: insertDebitError } = await supabase
-      .from("wallet_transactions")
-      .insert({
-        user_id: transaction.user_id,
-        type: "debit",
-        amount: rechargeAmount,
-        note: reverseLabel,
-        description: `${reverseLabel} (${transaction.id})`,
-      })
-      .select("id")
-      .single();
-
-    if (insertDebitError) {
-      await supabase
-        .from("profiles")
-        .update({ balance: currentBalance })
-        .eq("id", transaction.user_id);
-
-      setBanner({
-        kind: "error",
-        text: "No se pudo registrar el débito de reversa. Se restauró el saldo anterior.",
-      });
-      setRevertingId(null);
-      return;
-    }
-
-    const { error: deleteError } = await supabase
-      .from("wallet_transactions")
-      .delete()
-      .eq("id", transaction.id);
-
-    if (deleteError) {
-      await supabase
-        .from("profiles")
-        .update({ balance: currentBalance })
-        .eq("id", transaction.user_id);
-
-      if (debitInserted?.id) {
-        await supabase
-          .from("wallet_transactions")
-          .delete()
-          .eq("id", debitInserted.id);
-      }
-
-      setBanner({
-        kind: "error",
-        text: "No se pudo eliminar la recarga del historial. Se restauró el saldo anterior.",
-      });
-      setRevertingId(null);
-      return;
-    }
+    const rechargeAmount = transaction.amount;
 
     setBanner({
       kind: "success",
       text: `Se descontó ${formatMoney(rechargeAmount)} al correo ${transaction.email}.`,
     });
 
-    await Promise.all([loadTransactions(), loadProfiles()]);
+    loadTransactions();
+    await loadProfiles();
     setRevertingId(null);
   }
 
@@ -1121,11 +814,11 @@ export default function AdminWalletPage() {
         </div>
 
         <div className="mt-6 overflow-hidden rounded-[24px] border border-slate-200 bg-white">
-          {loadingHistory ? (
+          {recharge.error ? <p role="alert">{recharge.error}</p> : recharge.loading ? (
             <div className="px-5 py-8 text-sm text-slate-500">
               Cargando recargas...
             </div>
-          ) : filteredRechargeTransactions.length === 0 ? (
+          ) : recharge.total === 0 ? (
             <div className="px-5 py-8 text-sm text-slate-500">
               No se encontraron recargas con ese filtro.
             </div>
@@ -1139,7 +832,7 @@ export default function AdminWalletPage() {
               </div>
 
               <div className="divide-y divide-slate-200">
-                {paginatedRechargeTransactions.map((transaction) => (
+                {recharge.rows.map((transaction) => (
                   <div key={transaction.id} className="px-5 py-5 md:px-6">
                     <div className="grid gap-4 md:grid-cols-[1.2fr_0.8fr_1fr_0.9fr] md:items-center">
                       <div>
@@ -1180,9 +873,9 @@ export default function AdminWalletPage() {
                       </div>
 
                       <div className="flex justify-start md:justify-end">
-                        {transaction.source === "bank_transfer" ? (
+                        {!transaction.reversible ? (
                           <span className="inline-flex items-center justify-center rounded-2xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700">
-                            Automática
+                            Sin reversa manual
                           </span>
                         ) : (
                           <button
@@ -1205,13 +898,13 @@ export default function AdminWalletPage() {
           )}
         </div>
 
-        {!loadingHistory && filteredRechargeTransactions.length > 0 && (
+        {!recharge.loading && recharge.total > 0 && (
           <div className="mt-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <p className="text-sm text-slate-600">
               Mostrando <span className="font-semibold">{rechargePageStart}</span>{" "}
               - <span className="font-semibold">{rechargePageEnd}</span> de{" "}
               <span className="font-semibold">
-                {filteredRechargeTransactions.length}
+                {recharge.total}
               </span>{" "}
               recargas
             </p>
@@ -1343,7 +1036,7 @@ export default function AdminWalletPage() {
         </div>
 
         <div className="mt-6 overflow-hidden rounded-[24px] border border-slate-200 bg-white">
-          {loadingHistory ? (
+          {movements.error ? <p role="alert">{movements.error}</p> : movements.loading ? (
             <div className="px-5 py-8 text-sm text-slate-500">
               Cargando transacciones...
             </div>
@@ -1352,7 +1045,7 @@ export default function AdminWalletPage() {
               Escribe el correo del cliente para ver su historial de
               transacciones.
             </div>
-          ) : filteredClientTransactions.length === 0 ? (
+          ) : movements.total === 0 ? (
             <div className="px-5 py-8 text-sm text-slate-500">
               No se encontraron transacciones para ese correo con ese rango de
               fechas.
@@ -1367,7 +1060,7 @@ export default function AdminWalletPage() {
               </div>
 
               <div className="divide-y divide-slate-200">
-                {paginatedClientTransactions.map((transaction) => (
+                {movements.rows.map((transaction) => (
                   <div key={transaction.id} className="px-5 py-5 md:px-6">
                     <div className="grid gap-4 md:grid-cols-[1.2fr_0.8fr_0.8fr_1fr] md:items-center">
                       <div>
@@ -1427,16 +1120,16 @@ export default function AdminWalletPage() {
           )}
         </div>
 
-        {!loadingHistory &&
+        {!movements.loading &&
           hasTransactionSearch &&
-          filteredClientTransactions.length > 0 && (
+          movements.total > 0 && (
             <div className="mt-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <p className="text-sm text-slate-600">
                 Mostrando{" "}
                 <span className="font-semibold">{transactionPageStart}</span> -{" "}
                 <span className="font-semibold">{transactionPageEnd}</span> de{" "}
                 <span className="font-semibold">
-                  {filteredClientTransactions.length}
+                  {movements.total}
                 </span>{" "}
                 transacciones
               </p>

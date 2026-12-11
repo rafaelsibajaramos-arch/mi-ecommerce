@@ -2,7 +2,8 @@
 import { useCurrency } from "@/context/CurrencyContext";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { catalogItems as buildCatalogItems, mergeCatalog, type CatalogItem, type CatalogRows } from "../lib/catalog";
 import { supabase } from "../lib/supabase";
 import { useCart } from "../context/CartContext";
 import Footer from "../components/Footer";
@@ -10,8 +11,6 @@ import WhatsAppButton from "../components/WhatsAppButton";
 import OrderReceiptModal, {
   type ReceiptOrder,
 } from "../components/OrderReceiptModal";
-
-type ProductType = "simple" | "variable" | "composite";
 
 type ProductImageProps = {
   src: string | null;
@@ -63,70 +62,9 @@ function ProductImage({
   );
 }
 
-type Product = {
-  id: string;
-  name: string;
-  description: string | null;
-  price: number;
-  stock: number;
-  image_url: string | null;
-  category: string | null;
-  is_active: boolean;
-  created_at?: string;
-  sort_order?: number | null;
-  product_type?: ProductType;
-  fallback_to_general_licenses?: boolean;
-  combo_stock?: number | null;
-};
-
-type ProductComponent = {
-  id: string;
-  product_id: string;
-  child_product_id: string;
-  child_variant_id: string | null;
-  quantity: number;
-  sort_order?: number | null;
-};
-
-type ProductVariant = {
-  id: string;
-  product_id: string;
-  name: string;
-  slug: string | null;
-  description: string | null;
-  price: number;
-  stock: number;
-  image_url?: string | null;
-  is_active: boolean;
-  sort_order: number;
-};
-
-type CatalogItem = {
-  product: Product;
-  variant: ProductVariant | null;
-  catalogId: string;
-  displayName: string;
-  displayDescription: string | null;
-  displayPrice: number;
-  displayStock: number;
-  displayImageUrl: string | null;
-};
-
 type CategoryItem = {
   name: string;
   count: number;
-};
-
-type CatalogStockUpdate = {
-  productId: string;
-  productStock?: number;
-  comboStock?: number | null;
-  variants?: Array<{
-    id: string;
-    stock: number;
-    isActive?: boolean;
-  }>;
-  updatedAt?: number;
 };
 
 type ReceiptOrderItemRow = {
@@ -187,11 +125,6 @@ export default function HomePage() {
   const [receiptOrder, setReceiptOrder] = useState<ReceiptOrder | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
 
-  const catalogRequestIdRef = useRef(0);
-  const catalogDirtyRef = useRef(false);
-  const catalogItemsRef = useRef<CatalogItem[]>([]);
-  const comboChildProductIdsRef = useRef<Set<string>>(new Set());
-  const comboChildVariantIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const syncPhotoMode = () => {
@@ -212,41 +145,6 @@ export default function HomePage() {
       window.removeEventListener(PHOTO_MODE_EVENT, syncPhotoMode);
     };
   }, []);
-
-  const isAbortLikeError = (error: unknown) => {
-    if (!error) return false;
-
-    if (error instanceof DOMException && error.name === "AbortError") {
-      return true;
-    }
-
-    if (error instanceof Error) {
-      const text = `${error.name} ${error.message}`.toLowerCase();
-      return (
-        text.includes("aborterror") ||
-        text.includes("aborted") ||
-        text.includes("lock request is aborted")
-      );
-    }
-
-    if (typeof error === "object" && error !== null) {
-      const message =
-        "message" in error && typeof error.message === "string"
-          ? error.message.toLowerCase()
-          : "";
-
-      return (
-        message.includes("aborterror") ||
-        message.includes("aborted") ||
-        message.includes("lock request is aborted")
-      );
-    }
-
-    return false;
-  };
-
-  const sleep = (ms: number) =>
-    new Promise((resolve) => window.setTimeout(resolve, ms));
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -455,421 +353,6 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, [selectedCategory, debouncedSearch]);
 
-  const getVariantDisplayStock = (
-    product: Product,
-    variant: ProductVariant | null
-  ) => {
-    if (!variant) return Number(product.stock || 0);
-
-    const variantStock = Number(variant.stock || 0);
-    const generalStock =
-      product.fallback_to_general_licenses === false
-        ? 0
-        : Number(product.stock || 0);
-
-    return variantStock + generalStock;
-  };
-
-  const buildCatalogItems = useCallback(
-    (
-      productRows: Product[],
-      groupedVariants: Record<string, ProductVariant[]>,
-      comboStockByProduct: Record<string, number>
-    ): CatalogItem[] => {
-      return productRows.flatMap<CatalogItem>((product): CatalogItem[] => {
-        if (product.product_type !== "variable") {
-          return [
-            {
-              product,
-              variant: null,
-              catalogId: product.id,
-              displayName: product.name,
-              displayDescription: product.description,
-              displayPrice: Number(product.price || 0),
-              displayStock:
-                product.product_type === "composite"
-                  ? Number(comboStockByProduct[product.id] || 0)
-                  : Number(product.stock || 0),
-              displayImageUrl: product.image_url,
-            },
-          ];
-        }
-
-        const productVariants = groupedVariants[product.id] || [];
-
-        if (productVariants.length === 0) {
-          return [
-            {
-              product,
-              variant: null,
-              catalogId: product.id,
-              displayName: product.name,
-              displayDescription: product.description,
-              displayPrice: Number(product.price || 0),
-              displayStock: Number(product.stock || 0),
-              displayImageUrl: product.image_url,
-            },
-          ];
-        }
-
-        return productVariants.map((variant) => ({
-          product,
-          variant,
-          catalogId: `${product.id}-${variant.id}`,
-          displayName: `${product.name} - ${variant.name}`,
-          displayDescription: variant.description || product.description,
-          displayPrice: Number(variant.price || 0),
-          displayStock: getVariantDisplayStock(product, variant),
-          displayImageUrl: variant.image_url || product.image_url,
-        }));
-      });
-    },
-    []
-  );
-
-  const fetchCatalog = useCallback(async (showLoader = true) => {
-    const requestId = ++catalogRequestIdRef.current;
-
-    if (showLoader) setLoading(true);
-    setMessage("");
-
-    if (showLoader) {
-      const signal = AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS);
-      try {
-        const response = await fetch("/api/catalog?view=storefront", {
-          cache: "no-store",
-          signal,
-        });
-        const result = (await response.json().catch(() => null)) as {
-          ok?: boolean;
-          items?: CatalogItem[];
-          comboChildProductIds?: string[];
-          comboChildVariantIds?: string[];
-          error?: string;
-        } | null;
-
-        if (requestId !== catalogRequestIdRef.current) return;
-
-        if (response.status === 401 || response.status >= 500) {
-          setMessage(result?.error || "No se pudo cargar el catálogo.");
-          setLoading(false);
-          return;
-        }
-
-        if (!response.ok || !result?.ok) {
-          throw new Error(result?.error || "No se pudo cargar el catálogo.");
-        }
-
-        const allItems = result.items || [];
-        catalogItemsRef.current = allItems;
-        comboChildProductIdsRef.current = new Set(result.comboChildProductIds || []);
-        comboChildVariantIdsRef.current = new Set(result.comboChildVariantIds || []);
-        setAllCatalogItems(allItems);
-        catalogDirtyRef.current = false;
-        setLoading(false);
-        setMessage("");
-        return;
-      } catch {
-        if (requestId !== catalogRequestIdRef.current) return;
-        if (signal.aborted) {
-          setMessage("El catálogo no está disponible temporalmente.");
-          setLoading(false);
-          return;
-        }
-        // Si la API falla, conservamos el fallback directo existente.
-      }
-    }
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const { data, error } = await supabase
-          .from("products")
-          .select(
-            "id, name, description, price, stock, image_url, category, is_active, created_at, sort_order, product_type, fallback_to_general_licenses, combo_stock"
-          )
-          .eq("is_active", true)
-          .order("sort_order", { ascending: true })
-          .order("created_at", { ascending: false })
-          .abortSignal(AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS));
-
-        if (requestId !== catalogRequestIdRef.current) {
-          return;
-        }
-
-        if (error) {
-          throw error;
-        }
-
-        const safeProducts = (data as Product[]) || [];
-        const variableProducts = safeProducts.filter(
-          (product) => product.product_type === "variable"
-        );
-
-        const groupedVariants: Record<string, ProductVariant[]> = {};
-        const comboChildProductIds = new Set<string>();
-        const comboChildVariantIds = new Set<string>();
-
-        if (variableProducts.length > 0) {
-          const productIds = variableProducts.map((product) => product.id);
-
-          const { data: variantsData, error: variantsError } = await supabase
-            .from("product_variants")
-            .select(
-              "id, product_id, name, slug, description, price, stock, image_url, is_active, sort_order"
-            )
-            .in("product_id", productIds)
-            .eq("is_active", true)
-            .order("sort_order", { ascending: true })
-            .order("created_at", { ascending: true })
-            .abortSignal(AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS));
-
-          if (requestId !== catalogRequestIdRef.current) {
-            return;
-          }
-
-          if (variantsError) {
-            throw variantsError;
-          }
-
-          ((variantsData as ProductVariant[]) || []).forEach((variant) => {
-            if (!groupedVariants[variant.product_id]) {
-              groupedVariants[variant.product_id] = [];
-            }
-            groupedVariants[variant.product_id].push(variant);
-          });
-        }
-
-        const comboStockByProduct: Record<string, number> = {};
-        const compositeProducts = safeProducts.filter(
-          (product) => product.product_type === "composite"
-        );
-
-        if (compositeProducts.length > 0) {
-          const compositeIds = compositeProducts.map((product) => product.id);
-          const { data: componentsData, error: componentsError } = await supabase
-            .from("product_components")
-            .select(
-              "id, product_id, child_product_id, child_variant_id, quantity, sort_order"
-            )
-            .in("product_id", compositeIds)
-            .order("sort_order", { ascending: true })
-            .abortSignal(AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS));
-
-          if (componentsError) {
-            throw componentsError;
-          }
-
-          const componentRows =
-            ((componentsData as ProductComponent[]) || []);
-          const childProductIds = Array.from(
-            new Set(
-              componentRows
-                .map((component) => component.child_product_id)
-                .filter(Boolean)
-            )
-          );
-          const childVariantIds = Array.from(
-            new Set(
-              componentRows
-                .map((component) => component.child_variant_id)
-                .filter(Boolean) as string[]
-            )
-          );
-
-          childProductIds.forEach((id) => comboChildProductIds.add(id));
-          childVariantIds.forEach((id) => comboChildVariantIds.add(id));
-
-          const [childProductsResult, childVariantsResult] = await Promise.all([
-            childProductIds.length
-              ? supabase
-                  .from("products")
-                  .select(
-                    "id, name, stock, is_active, product_type, fallback_to_general_licenses"
-                  )
-                  .in("id", childProductIds)
-                  .abortSignal(AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS))
-              : Promise.resolve({ data: [], error: null }),
-            childVariantIds.length
-              ? supabase
-                  .from("product_variants")
-                  .select("id, product_id, stock, is_active")
-                  .in("id", childVariantIds)
-                  .abortSignal(AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS))
-              : Promise.resolve({ data: [], error: null }),
-          ]);
-
-          if (childProductsResult.error) {
-            throw childProductsResult.error;
-          }
-
-          if (childVariantsResult.error) {
-            throw childVariantsResult.error;
-          }
-
-          const childProductsMap = new Map(
-            (
-              (childProductsResult.data as Array<{
-                id: string;
-                name: string;
-                stock: number | null;
-                is_active: boolean | null;
-                product_type?: ProductType;
-                fallback_to_general_licenses?: boolean | null;
-              }>) || []
-            ).map((product) => [product.id, product])
-          );
-          const childVariantsMap = new Map(
-            (
-              (childVariantsResult.data as Array<{
-                id: string;
-                product_id: string;
-                stock: number | null;
-                is_active: boolean | null;
-              }>) || []
-            ).map((variant) => [variant.id, variant])
-          );
-          const componentsByCombo = new Map<string, ProductComponent[]>();
-
-          for (const component of componentRows) {
-            const current = componentsByCombo.get(component.product_id) || [];
-            current.push(component);
-            componentsByCombo.set(component.product_id, current);
-          }
-
-          for (const combo of compositeProducts) {
-            const comboComponents = componentsByCombo.get(combo.id) || [];
-
-            if (comboComponents.length < 2) {
-              comboStockByProduct[combo.id] = 0;
-              continue;
-            }
-
-            const requirements = new Map<
-              string,
-              {
-                childProductId: string;
-                childVariantId: string | null;
-                quantity: number;
-              }
-            >();
-
-            for (const component of comboComponents) {
-              const key = `${component.child_product_id}__${
-                component.child_variant_id || "base"
-              }`;
-
-              if (!requirements.has(key)) {
-                requirements.set(key, {
-                  childProductId: component.child_product_id,
-                  childVariantId: component.child_variant_id || null,
-                  quantity: 1,
-                });
-              }
-            }
-
-            let componentCapacity = Number.MAX_SAFE_INTEGER;
-
-            for (const requirement of requirements.values()) {
-              const childProduct = childProductsMap.get(
-                requirement.childProductId
-              );
-
-              if (
-                !childProduct ||
-                childProduct.is_active !== true ||
-                childProduct.product_type === "composite" ||
-                !Number.isInteger(requirement.quantity) ||
-                requirement.quantity <= 0
-              ) {
-                componentCapacity = 0;
-                break;
-              }
-
-              let availableUnits = Number(childProduct.stock || 0);
-
-              if (requirement.childVariantId) {
-                const childVariant = childVariantsMap.get(
-                  requirement.childVariantId
-                );
-
-                if (
-                  !childVariant ||
-                  childVariant.is_active !== true ||
-                  childVariant.product_id !== childProduct.id
-                ) {
-                  componentCapacity = 0;
-                  break;
-                }
-
-                availableUnits =
-                  Number(childVariant.stock || 0) +
-                  (childProduct.fallback_to_general_licenses === false
-                    ? 0
-                    : Number(childProduct.stock || 0));
-              }
-
-              componentCapacity = Math.min(
-                componentCapacity,
-                Math.floor(availableUnits / requirement.quantity)
-              );
-            }
-
-            const configuredComboStock =
-              combo.combo_stock === null || combo.combo_stock === undefined
-                ? null
-                : Math.max(0, Number(combo.combo_stock));
-            const manualCapacity =
-              configuredComboStock === null
-                ? Number.MAX_SAFE_INTEGER
-                : configuredComboStock;
-
-            comboStockByProduct[combo.id] = Math.max(
-              0,
-              Math.min(componentCapacity, manualCapacity)
-            );
-          }
-        }
-
-        const expandedItems = buildCatalogItems(
-          safeProducts,
-          groupedVariants,
-          comboStockByProduct
-        );
-
-        catalogItemsRef.current = expandedItems;
-        comboChildProductIdsRef.current = comboChildProductIds;
-        comboChildVariantIdsRef.current = comboChildVariantIds;
-        setAllCatalogItems(expandedItems);
-        catalogDirtyRef.current = false;
-        setLoading(false);
-        setMessage("");
-        return;
-      } catch (error) {
-        if (requestId !== catalogRequestIdRef.current) {
-          return;
-        }
-
-        if (isAbortLikeError(error) && attempt === 0) {
-          await sleep(400);
-          continue;
-        }
-
-        setMessage(
-          `Error cargando productos: ${error instanceof Error ? error.message : "Error desconocido"
-          }`
-        );
-
-        if (showLoader) {
-          catalogItemsRef.current = [];
-          setAllCatalogItems([]);
-        }
-
-        setLoading(false);
-        return;
-      }
-    }
-  }, [buildCatalogItems]);
-
   const categories = useMemo<CategoryItem[]>(() => {
     const counts = new Map<string, number>();
 
@@ -917,14 +400,6 @@ export default function HomePage() {
   }, [currentPage, filteredCatalogItems]);
 
   useEffect(() => {
-    const initialCatalogTimer = window.setTimeout(() => {
-      void fetchCatalog(true);
-    }, 0);
-
-    return () => window.clearTimeout(initialCatalogTimer);
-  }, [fetchCatalog]);
-
-  useEffect(() => {
     const syncAdminRole = () => {
       try {
         setIsAdmin(window.localStorage.getItem(ADMIN_CACHE_KEY) === "true");
@@ -944,348 +419,169 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    let refreshTimer: number | null = null;
+    const controller = new AbortController();
+    let rows: CatalogRows | null = null;
+    let busy = false;
+    let fullRefresh = false;
+    let reconnect = false;
+    let timer: number | undefined;
+    const changed = new Set<string>();
+    const received = new Map<string, number>();
 
-    const replaceCatalogItems = (items: CatalogItem[]) => {
-      catalogItemsRef.current = items;
+    function display(next: CatalogRows) {
+      rows = next;
+      const items = buildCatalogItems(next);
       setAllCatalogItems(items);
-    };
+      setQuickViewItem((prev) => prev ? items.find((item) => item.catalogId === prev.catalogId) ?? null : null);
+    }
 
-    const scheduleCatalogRefresh = (delayMs = 250) => {
-      catalogDirtyRef.current = true;
+    function schedule(ids?: string[], delay = 180) {
+      if (ids?.length) ids.forEach((id) => changed.add(id));
+      else fullRefresh = true;
+      if (busy || document.hidden || controller.signal.aborted) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(refresh, delay);
+    }
 
-      if (document.visibilityState !== "visible") return;
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-
-      refreshTimer = window.setTimeout(() => {
-        refreshTimer = null;
-        if (!catalogDirtyRef.current) return;
-        void fetchCatalog(false);
-      }, delayMs);
-    };
-
-    const applyProductUpdate = (record: Record<string, unknown>) => {
-      const id = typeof record.id === "string" ? record.id : "";
-      if (!id || comboChildProductIdsRef.current.has(id)) return false;
-
-      const currentItems = catalogItemsRef.current;
-      const firstItem = currentItems.find((item) => item.product.id === id);
-      if (!firstItem) return false;
-
-      const previousProduct = firstItem.product;
-      const nextType =
-        typeof record.product_type === "string"
-          ? (record.product_type as ProductType)
-          : previousProduct.product_type;
-
-      if (
-        previousProduct.product_type === "composite" ||
-        nextType === "composite" ||
-        nextType !== previousProduct.product_type
-      ) {
-        return false;
-      }
-
-      const nextProduct: Product = {
-        ...previousProduct,
-        ...record,
-        id,
-        name:
-          typeof record.name === "string" ? record.name : previousProduct.name,
-        description:
-          record.description === null || typeof record.description === "string"
-            ? (record.description as string | null)
-            : previousProduct.description,
-        price:
-          record.price !== undefined
-            ? Number(record.price || 0)
-            : previousProduct.price,
-        stock:
-          record.stock !== undefined
-            ? Number(record.stock || 0)
-            : previousProduct.stock,
-        image_url:
-          record.image_url === null || typeof record.image_url === "string"
-            ? (record.image_url as string | null)
-            : previousProduct.image_url,
-        category:
-          record.category === null || typeof record.category === "string"
-            ? (record.category as string | null)
-            : previousProduct.category,
-        is_active:
-          typeof record.is_active === "boolean"
-            ? record.is_active
-            : previousProduct.is_active,
-        fallback_to_general_licenses:
-          typeof record.fallback_to_general_licenses === "boolean"
-            ? record.fallback_to_general_licenses
-            : previousProduct.fallback_to_general_licenses,
-      };
-
-      if (!nextProduct.is_active) {
-        replaceCatalogItems(
-          currentItems.filter((item) => item.product.id !== id)
-        );
-        return true;
-      }
-
-      const nextItems = currentItems.map((item) => {
-        if (item.product.id !== id) return item;
-
-        const variant = item.variant;
-        const displayStock = variant
-          ? Number(variant.stock || 0) +
-            (nextProduct.fallback_to_general_licenses === false
-              ? 0
-              : Number(nextProduct.stock || 0))
-          : Number(nextProduct.stock || 0);
-
-        return {
-          ...item,
-          product: nextProduct,
-          displayName: variant
-            ? `${nextProduct.name} - ${variant.name}`
-            : nextProduct.name,
-          displayDescription: variant?.description || nextProduct.description,
-          displayPrice: variant
-            ? Number(variant.price || 0)
-            : Number(nextProduct.price || 0),
-          displayStock,
-          displayImageUrl: variant?.image_url || nextProduct.image_url,
-        };
-      });
-
-      replaceCatalogItems(nextItems);
-      return true;
-    };
-
-    const applyVariantUpdate = (record: Record<string, unknown>) => {
-      const id = typeof record.id === "string" ? record.id : "";
-      if (!id || comboChildVariantIdsRef.current.has(id)) return false;
-
-      const currentItems = catalogItemsRef.current;
-      const currentItem = currentItems.find((item) => item.variant?.id === id);
-      if (!currentItem?.variant) return false;
-
-      if (
-        typeof record.product_id === "string" &&
-        record.product_id !== currentItem.product.id
-      ) {
-        return false;
-      }
-
-      if (record.is_active === false) {
-        // Una variante desactivada puede hacer que el producto vuelva al modo
-        // de catálogo general si era la última variante activa.
-        return false;
-      }
-
-      const previousVariant = currentItem.variant;
-      const nextVariant: ProductVariant = {
-        ...previousVariant,
-        ...record,
-        id,
-        product_id: currentItem.product.id,
-        name:
-          typeof record.name === "string" ? record.name : previousVariant.name,
-        slug:
-          record.slug === null || typeof record.slug === "string"
-            ? (record.slug as string | null)
-            : previousVariant.slug,
-        description:
-          record.description === null || typeof record.description === "string"
-            ? (record.description as string | null)
-            : previousVariant.description,
-        price:
-          record.price !== undefined
-            ? Number(record.price || 0)
-            : previousVariant.price,
-        stock:
-          record.stock !== undefined
-            ? Number(record.stock || 0)
-            : previousVariant.stock,
-        image_url:
-          record.image_url === null || typeof record.image_url === "string"
-            ? (record.image_url as string | null)
-            : previousVariant.image_url,
-        is_active:
-          typeof record.is_active === "boolean"
-            ? record.is_active
-            : previousVariant.is_active,
-        sort_order:
-          record.sort_order !== undefined
-            ? Number(record.sort_order || 0)
-            : previousVariant.sort_order,
-      };
-
-      const nextItems = currentItems.map((item) => {
-        if (item.variant?.id !== id) return item;
-
-        const product = item.product;
-        return {
-          ...item,
-          variant: nextVariant,
-          displayName: `${product.name} - ${nextVariant.name}`,
-          displayDescription: nextVariant.description || product.description,
-          displayPrice: Number(nextVariant.price || 0),
-          displayStock:
-            Number(nextVariant.stock || 0) +
-            (product.fallback_to_general_licenses === false
-              ? 0
-              : Number(product.stock || 0)),
-          displayImageUrl: nextVariant.image_url || product.image_url,
-        };
-      });
-
-      replaceCatalogItems(nextItems);
-      return true;
-    };
-
-    const applyCatalogStockUpdate = (value: unknown) => {
-      if (!value || typeof value !== "object") return false;
-
-      const update = value as Partial<CatalogStockUpdate>;
-      const productId =
-        typeof update.productId === "string" ? update.productId : "";
-      if (!productId) return false;
-
-      let applied = false;
-
-      if (
-        typeof update.productStock === "number" &&
-        Number.isFinite(update.productStock)
-      ) {
-        applied =
-          applyProductUpdate({
-            id: productId,
-            stock: Math.max(0, Math.floor(update.productStock)),
-            ...(update.comboStock !== undefined
-              ? { combo_stock: update.comboStock }
-              : {}),
-          }) || applied;
-      }
-
-      if (Array.isArray(update.variants)) {
-        update.variants.forEach((variant) => {
-          if (!variant || typeof variant.id !== "string") return;
-          if (
-            typeof variant.stock !== "number" ||
-            !Number.isFinite(variant.stock)
-          ) {
-            return;
-          }
-
-          applied =
-            applyVariantUpdate({
-              id: variant.id,
-              product_id: productId,
-              stock: Math.max(0, Math.floor(variant.stock)),
-              ...(typeof variant.isActive === "boolean"
-                ? { is_active: variant.isActive }
-                : {}),
-            }) || applied;
+    async function refresh() {
+      if (busy || controller.signal.aborted || document.hidden) return;
+      busy = true;
+      const ids = fullRefresh || !rows || changed.size > 50 ? [] : [...changed];
+      fullRefresh = false;
+      changed.clear();
+      try {
+        const suffix = ids.length ? "&ids=" + ids.join(",") : "";
+        const response = await fetch("/api/catalog?view=rows" + suffix, {
+          cache: "no-store",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS)]),
         });
-      }
-
-      return applied;
-    };
-
-    const broadcastChannel = supabase
-      .channel(CATALOG_BROADCAST_CHANNEL)
-      .on("broadcast", { event: CATALOG_REALTIME_EVENT }, (message) => {
-        const applied = applyCatalogStockUpdate(message?.payload);
-        if (!applied) scheduleCatalogRefresh(0);
-      })
-      .subscribe();
-
-    const channel = supabase
-      .channel(CATALOG_REALTIME_CHANNEL)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "products" },
-        (payload) => {
-          if (
-            payload.eventType === "UPDATE" &&
-            applyProductUpdate(payload.new as Record<string, unknown>)
-          ) {
-            return;
+        const result = await response.json().catch(() => null);
+        if (controller.signal.aborted) return;
+        if (!response.ok || !result?.rows) {
+          if (response.status === 401) {
+            rows = null;
+            setAllCatalogItems([]);
+            setQuickViewItem(null);
           }
-          scheduleCatalogRefresh();
+          throw new Error(result?.error || "El catálogo no está disponible temporalmente.");
         }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "product_variants" },
-        (payload) => {
-          if (
-            payload.eventType === "UPDATE" &&
-            applyVariantUpdate(payload.new as Record<string, unknown>)
-          ) {
-            return;
-          }
-          scheduleCatalogRefresh();
+        display(ids.length && rows ? mergeCatalog(rows, result.rows, ids) : result.rows);
+        setMessage("");
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setMessage(error instanceof Error && error.name === "Error" ? error.message : "No se pudo actualizar el catálogo.");
+          reconnect = true;
         }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "product_components" },
-        () => scheduleCatalogRefresh()
-      )
-      .subscribe();
-
-    const refreshIfNeeded = () => {
-      if (
-        document.visibilityState === "visible" &&
-        catalogDirtyRef.current
-      ) {
-        scheduleCatalogRefresh(0);
+      } finally {
+        busy = false;
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          if (fullRefresh || changed.size) schedule(fullRefresh ? undefined : [...changed]);
+        }
       }
-    };
+    }
 
-    const handleCheckoutRefresh = () => {
-      // La respuesta de checkout solo llega después de guardar el nuevo stock.
-      // Resincronizamos inmediatamente como respaldo de Realtime.
-      scheduleCatalogRefresh(0);
-    };
-    const handleCatalogUpdated = (event: Event) => {
-      const applied = applyCatalogStockUpdate((event as CustomEvent).detail);
-      if (!applied) scheduleCatalogRefresh(0);
-    };
-    const handleCatalogStorageUpdate = (event: StorageEvent) => {
-      if (
-        event.key !== CATALOG_UPDATED_STORAGE_KEY ||
-        !event.newValue
-      ) {
+    // Postgres ya entrega la fila actualizada. Recalcular también los combos que la usan.
+    function applyChange(table: "products" | "product_variants", kind: string, data: Record<string, unknown>) {
+      const id = String(data.id ?? "");
+      const productId = table === "products" ? id : String(data.product_id ?? "");
+      if (!productId) {
+        const parent = rows?.variants.find((v) => v.id === id)?.product_id;
+        schedule(parent ? [parent] : undefined);
         return;
       }
-
-      try {
-        const applied = applyCatalogStockUpdate(JSON.parse(event.newValue));
-        if (!applied) scheduleCatalogRefresh(0);
-      } catch {
-        scheduleCatalogRefresh(0);
+      if (busy || !rows || kind !== "UPDATE" || !data.is_active || typeof data.stock !== "number") {
+        schedule([productId]);
+        return;
       }
-    };
+      if (table === "products") {
+        const product = rows.products.find((p) => p.id === id);
+        if (!product || product.product_type !== data.product_type || product.sort_order !== data.sort_order) {
+          schedule([id]);
+          return;
+        }
+        display({ ...rows, products: rows.products.map((p) => p.id === id ? { ...p, ...data } : p) });
+      } else {
+        const variant = rows.variants.find((v) => v.id === id);
+        if (!variant || variant.product_id !== productId || variant.sort_order !== data.sort_order) {
+          schedule([productId]);
+          return;
+        }
+        display({ ...rows, variants: rows.variants.map((v) => v.id === id ? { ...v, ...data } : v) });
+      }
+      received.set(productId, Date.now());
+    }
 
-    document.addEventListener("visibilitychange", refreshIfNeeded);
-    window.addEventListener("focus", refreshIfNeeded);
-    window.addEventListener("online", refreshIfNeeded);
-    window.addEventListener("checkout:receipt-ready", handleCheckoutRefresh);
-    window.addEventListener(CATALOG_UPDATED_EVENT, handleCatalogUpdated);
-    window.addEventListener("storage", handleCatalogStorageUpdate);
+    function invalidate(payload: unknown) {
+      if (!payload || typeof payload !== "object") return;
+      const { productId, productIds, variantIds } = payload as Record<string, unknown>;
+      const ids = Array.isArray(productIds) ? [...productIds] : [productId];
+      if (Array.isArray(variantIds)) {
+        rows?.variants.forEach((v) => { if (variantIds.includes(v.id)) ids.push(v.product_id); });
+      }
+      // Los avisos públicos solo indican qué volver a verificar. No confiar en sus precios ni saldos.
+      const valid = ids.filter((id): id is string =>
+        typeof id === "string" && /^[a-f0-9-]{36}$/i.test(id) && rows?.products.some((p) => p.id === id) === true
+      );
+      const missing = valid.filter((id) => Date.now() - (received.get(id) ?? 0) > 1500);
+      if (missing.length) schedule(missing, 300);
+    }
 
+    function onLocal(event: Event) {
+      invalidate((event as CustomEvent).detail);
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== CATALOG_UPDATED_STORAGE_KEY || !event.newValue) return;
+      try { invalidate(JSON.parse(event.newValue)); } catch { /* Aviso anterior sin datos. */ }
+    }
+    function resume() {
+      if (document.hidden) return;
+      if (reconnect) {
+        reconnect = false;
+        schedule(undefined, 0);
+      } else if (fullRefresh || changed.size) schedule(fullRefresh ? undefined : [...changed], 0);
+    }
+
+    const broadcast = supabase.channel(CATALOG_BROADCAST_CHANNEL)
+      .on("broadcast", { event: CATALOG_REALTIME_EVENT }, (message) => invalidate(message.payload))
+      .subscribe();
+    const live = supabase.channel(CATALOG_REALTIME_CHANNEL)
+      .on("postgres_changes", { event: "*", schema: "public", table: "products" },
+        (event) => applyChange("products", event.eventType, event.eventType === "DELETE" ? event.old : event.new))
+      .on("postgres_changes", { event: "*", schema: "public", table: "product_variants" },
+        (event) => applyChange("product_variants", event.eventType, event.eventType === "DELETE" ? event.old : event.new))
+      .on("postgres_changes", { event: "*", schema: "public", table: "product_components" }, (event) => {
+        const parent = event.eventType === "DELETE"
+          ? rows?.components.find((part) => part.id === event.old.id)?.product_id
+          : event.new.product_id;
+        schedule(parent ? [parent] : undefined);
+      })
+      .subscribe((status) => {
+        if (controller.signal.aborted) return;
+        if (status !== "SUBSCRIBED") reconnect = true;
+        else if (reconnect) resume();
+      });
+
+    schedule(undefined, 0);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("checkout:receipt-ready", onLocal);
+    window.addEventListener(CATALOG_UPDATED_EVENT, onLocal);
+    window.addEventListener("storage", onStorage);
     return () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      document.removeEventListener("visibilitychange", refreshIfNeeded);
-      window.removeEventListener("focus", refreshIfNeeded);
-      window.removeEventListener("online", refreshIfNeeded);
-      window.removeEventListener("checkout:receipt-ready", handleCheckoutRefresh);
-      window.removeEventListener(CATALOG_UPDATED_EVENT, handleCatalogUpdated);
-      window.removeEventListener("storage", handleCatalogStorageUpdate);
-      void supabase.removeChannel(channel);
-      void supabase.removeChannel(broadcastChannel);
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("checkout:receipt-ready", onLocal);
+      window.removeEventListener(CATALOG_UPDATED_EVENT, onLocal);
+      window.removeEventListener("storage", onStorage);
+      void supabase.removeChannel(live);
+      void supabase.removeChannel(broadcast);
     };
-  }, [fetchCatalog]);
+  }, []);
 
   const totalPages = useMemo(() => {
     return Math.max(1, Math.ceil(totalProducts / PRODUCTS_PER_PAGE));

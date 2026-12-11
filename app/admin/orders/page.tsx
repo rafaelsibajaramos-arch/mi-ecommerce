@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabase";
+import { adminFetch } from "../../../lib/adminFetch";
 import OrderReceiptModal, {
   type ReceiptOrder,
 } from "../../../components/OrderReceiptModal";
@@ -60,15 +61,8 @@ function formatOrderNumber(value: number | null | undefined) {
   return value ? `#${value}` : "#Sin número";
 }
 
-function normalizeSearchText(value: string) {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9@._]+/g, " ")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-}
+const emptyStats = { totalOrders: 0, totalRevenue: 0, totalLicenses: 0 };
+type OrdersPage = { orders: AdminOrder[]; stats: typeof emptyStats; suggestions: string[] };
 
 function getStatusLabel(status: string | null | undefined) {
   const normalized = String(status || "").toLowerCase().trim();
@@ -113,62 +107,39 @@ export default function AdminOrdersPage() {
   const [reversingOrderId, setReversingOrderId] = useState<string | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
 
-  const loadOrders = useCallback(async () => {
-    setLoading(true);
-    setBanner(null);
-
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        setBanner({
-          kind: "error",
-          text: "Tu sesión expiró. Inicia sesión de nuevo.",
-        });
-        setLoading(false);
-        return;
-      }
-
-      const response = await fetch("/api/admin/orders/list", {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      });
-
-      const result = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        throw new Error(result?.error || "No se pudieron cargar los pedidos.");
-      }
-
-      setOrders((result?.orders as AdminOrder[]) || []);
-      setCurrentPage(1);
-    } catch (error) {
-      setOrders([]);
-      setBanner({
-        kind: "error",
-        text:
-          error instanceof Error
-            ? error.message
-            : "Ocurrió un error cargando los pedidos.",
-      });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [stats, setStats] = useState(emptyStats);
+  const [searchSuggestions, setSuggestions] = useState<string[]>([]);
+  const { totalOrders, totalRevenue, totalLicenses } = stats;
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadOrders();
-    }, 0);
-
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const page = await adminFetch<OrdersPage>("/api/admin/orders/list", {
+          page: currentPage, status: statusFilter, search,
+        }, signal);
+        if (signal.aborted) return;
+        setStats(page.stats);
+        setOrders(page.orders);
+        setSuggestions(page.suggestions);
+        setBanner((current) => current?.kind === "error" ? null : current);
+      } catch (error) {
+        if (signal.aborted) return;
+        setOrders([]);
+        setStats(emptyStats);
+        setSuggestions([]);
+        setBanner({ kind: "error", text: error instanceof Error ? error.message : "Error al cargar pedidos." });
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }, search.trim() ? 350 : 0);
     return () => {
+      controller.abort();
       window.clearTimeout(timer);
     };
-  }, [loadOrders]);
+  }, [currentPage, search, statusFilter]);
 
   const reverseOrder = async (order: AdminOrder) => {
     if (order.is_reverted || reversingOrderId) return;
@@ -210,7 +181,7 @@ export default function AdminOrdersPage() {
         setSelectedOrder(null);
       }
 
-      await loadOrders();
+      setCurrentPage(1);
       setStatusFilter("REVERTED");
       setBanner({
         kind: "success",
@@ -226,93 +197,18 @@ export default function AdminOrdersPage() {
     }
   };
 
-  const filteredOrders = useMemo(() => {
-    const term = normalizeSearchText(search);
-    const terms = term.split(/\s+/).filter(Boolean);
-
-    return orders.filter((order) => {
-      const matchesStatus =
-        statusFilter === "ALL" ||
-        (statusFilter === "REVERTED" ? order.is_reverted : !order.is_reverted);
-
-      if (!matchesStatus) return false;
-      if (!term) return true;
-
-      const orderNumber = String(order.order_number || "").toLowerCase();
-      const email = (order.customer_email || "").toLowerCase();
-      const fullName = (order.customer_full_name || "").toLowerCase();
-      const productsText = order.items
-        .map((item) => `${item.product_name} ${item.variant_name || ""}`)
-        .join(" ")
-        .toLowerCase();
-      const productTerms = order.items.flatMap((item) => [
-        item.product_name,
-        item.variant_name || "",
-      ]);
-
-      const licensesText = order.items
-        .flatMap((item) => item.licenses.map((license) => license.license_text))
-        .join(" ")
-        .toLowerCase();
-      const searchableText = normalizeSearchText(
-        `${orderNumber} ${email} ${fullName} ${productsText} ${licensesText}`
-      );
-
-      return (
-        orderNumber.includes(term) ||
-        email.includes(term) ||
-        fullName.includes(term) ||
-        productsText.includes(term) ||
-        licensesText.includes(term) ||
-        productTerms.some((value) => normalizeSearchText(value).includes(term)) ||
-        terms.every((searchTerm) => searchableText.includes(searchTerm))
-      );
-    });
-  }, [orders, search, statusFilter]);
-
-  const totalRevenue = useMemo(() => {
-    return filteredOrders.reduce((sum, order) => {
-      if (statusFilter === "REVERTED") {
-        return sum + Number(order.total || 0);
-      }
-
-      return order.is_reverted ? sum : sum + Number(order.total || 0);
-    }, 0);
-  }, [filteredOrders, statusFilter]);
-
-  const totalLicenses = useMemo(() => {
-    return filteredOrders.reduce((sum, order) => {
-      if (order.is_reverted) {
-        return sum + Number(order.released_license_count || 0);
-      }
-
-      return (
-        sum +
-        order.items.reduce((itemAcc, item) => itemAcc + item.licenses.length, 0)
-      );
-    }, 0);
-  }, [filteredOrders]);
-
-  const totalPages = useMemo(() => {
-    return Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE));
-  }, [filteredOrders.length]);
-
+  const totalPages = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
   const effectiveCurrentPage = Math.min(currentPage, totalPages);
-
-  const paginatedOrders = useMemo(() => {
-    const start = (effectiveCurrentPage - 1) * PAGE_SIZE;
-    const end = start + PAGE_SIZE;
-    return filteredOrders.slice(start, end);
-  }, [effectiveCurrentPage, filteredOrders]);
+  const paginatedOrders = orders;
 
   const paginationItems = useMemo(() => {
     return buildPagination(effectiveCurrentPage, totalPages);
   }, [effectiveCurrentPage, totalPages]);
 
   const pageStart =
-    filteredOrders.length === 0 ? 0 : (effectiveCurrentPage - 1) * PAGE_SIZE + 1;
+    totalOrders === 0 ? 0 : (effectiveCurrentPage - 1) * PAGE_SIZE + 1;
 
-  const pageEnd = Math.min(effectiveCurrentPage * PAGE_SIZE, filteredOrders.length);
+  const pageEnd = Math.min(effectiveCurrentPage * PAGE_SIZE, totalOrders);
 
   const handlePageChange = (page: number) => {
     setCurrentPage(page);
@@ -330,27 +226,6 @@ export default function AdminOrdersPage() {
 
     return preview;
   };
-
-  const searchSuggestions = useMemo(() => {
-    const values = new Set<string>();
-
-    orders.forEach((order) => {
-      order.items.forEach((item) => {
-        const productName = [item.product_name, item.variant_name]
-          .filter(Boolean)
-          .join(" - ");
-        if (productName) values.add(productName);
-      });
-    });
-
-    const term = normalizeSearchText(search);
-    if (!term) return [];
-
-    return Array.from(values)
-      .filter((value) => value.toLowerCase().includes(term))
-      .sort((first, second) => first.localeCompare(second, "es"))
-      .slice(0, 8);
-  }, [orders, search]);
 
   return (
     <>
@@ -377,6 +252,7 @@ export default function AdminOrdersPage() {
               <input
                 type="text"
                 value={search}
+                maxLength={500}
                 onChange={(event) => {
                   setSearch(event.target.value);
                   setCurrentPage(1);
@@ -446,7 +322,7 @@ export default function AdminOrdersPage() {
               Pedidos
             </p>
             <p className="mt-4 text-4xl font-extrabold text-slate-900">
-              {filteredOrders.length}
+              {totalOrders}
             </p>
           </div>
 
@@ -474,7 +350,7 @@ export default function AdminOrdersPage() {
             <div className="px-6 py-10">
               <p className="text-slate-500">Cargando pedidos...</p>
             </div>
-          ) : filteredOrders.length === 0 ? (
+          ) : totalOrders === 0 ? (
             <div className="px-6 py-10">
               <p className="text-slate-500">
                 No se encontraron pedidos con ese filtro.
@@ -620,12 +496,12 @@ export default function AdminOrdersPage() {
           )}
         </div>
 
-        {!loading && filteredOrders.length > 0 && (
+        {!loading && totalOrders > 0 && (
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <p className="text-sm text-slate-600">
               Mostrando <span className="font-semibold">{pageStart}</span> -{" "}
               <span className="font-semibold">{pageEnd}</span> de{" "}
-              <span className="font-semibold">{filteredOrders.length}</span>{" "}
+              <span className="font-semibold">{totalOrders}</span>{" "}
               pedidos
             </p>
 

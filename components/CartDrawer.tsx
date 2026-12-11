@@ -68,6 +68,8 @@ export default function CartDrawer() {
     setDragX(0);
   };
 
+  const pendingCheckout = useRef<{ key: string; id: string } | null>(null);
+
   const handleCheckout = async () => {
     if (processing || cart.length === 0) return;
 
@@ -94,22 +96,28 @@ export default function CartDrawer() {
         accessToken = refreshed.session.access_token;
       }
 
+      // El mismo intento conserva su clave tras un 401, un corte de red o recargar la pestaña.
+      const lines = cart.map((item) => ({
+        id: item.id, price: Number(item.price), quantity: Number(item.quantity),
+        variantId: item.variantId || null,
+      }));
+      const key = JSON.stringify(lines);
+      const storageKey = "streamingmayor:checkout";
+      let attempt = pendingCheckout.current;
+      try {
+        if (!attempt) attempt = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+      } catch { /* Algunas pestañas bloquean el almacenamiento. */ }
+      if (attempt?.key !== key || !attempt.id) attempt = { key, id: crypto.randomUUID() };
+      pendingCheckout.current = attempt;
+      try { sessionStorage.setItem(storageKey, JSON.stringify(attempt)); } catch { /* Usar la referencia local. */ }
+      const requestId = attempt.id;
       const submitCheckout = (token: string) => fetch("/api/checkout", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({
-          cart: cart.map((item) => ({
-            id: item.id,
-            name: item.name,
-            price: Number(item.price),
-            quantity: Number(item.quantity),
-            variantId: item.variantId || null,
-            variantName: item.variantName || null,
-          })),
-        }),
+        body: JSON.stringify({ cart: lines, requestId }),
       });
 
       let response = await submitCheckout(accessToken);
@@ -131,7 +139,7 @@ export default function CartDrawer() {
         }
       }
 
-      if (!response.ok) {
+      if (!response.ok || !result?.orderId) {
         setMessage(result?.error || "No se pudo completar la compra.");
         resetSlider();
         return;
@@ -139,6 +147,8 @@ export default function CartDrawer() {
 
       const currentPath = window.location.pathname;
 
+      pendingCheckout.current = null;
+      try { sessionStorage.removeItem(storageKey); } catch { /* Almacenamiento bloqueado. */ }
       clearCart();
       closeCart();
       resetSlider();
@@ -146,7 +156,7 @@ export default function CartDrawer() {
       if (currentPath === "/" && result?.receipt) {
         window.dispatchEvent(
           new CustomEvent<ReceiptOrder>("checkout:receipt-ready", {
-            detail: result.receipt,
+            detail: { ...result.receipt, productIds: result.productIds },
           })
         );
         return;

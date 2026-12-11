@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import Link from "next/link";
+import { adminFetch } from "../../../lib/adminFetch";
 import { supabase } from "../../../lib/supabase";
 
 const CATALOG_BROADCAST_CHANNEL = "streamingmayor-catalog-invalidation";
@@ -60,12 +61,7 @@ export default function AdminProductsPage() {
           throw error;
         }
 
-        setProducts(
-          ((data as Product[]) || []).map((product, index) => ({
-            ...product,
-            sort_order: product.sort_order ?? index,
-          }))
-        );
+        setProducts((data as Product[]) || []);
 
         if (showLoader) setPositionInputs({});
         if (showLoader) setLoading(false);
@@ -95,22 +91,16 @@ export default function AdminProductsPage() {
     setSavingOrder(true);
     setMessage("");
 
-    const updates = await Promise.all(
-      nextProducts.map((product, index) =>
-        supabase
-          .from("products")
-          .update({ sort_order: index })
-          .eq("id", product.id)
-      )
+    const previous = new Map(products.map((p) => [p.id, p.sort_order ?? null]));
+    const changes = nextProducts.flatMap((p, position) =>
+      previous.get(p.id) === position ? [] : [{ id: p.id, previous: previous.get(p.id), position }]
     );
-
-    const failedUpdate = updates.find((result) => result.error);
-
-    if (failedUpdate?.error) {
-      setMessage("No se pudo guardar el nuevo orden: " + failedUpdate.error.message);
-      void fetchProducts();
-    } else {
+    try {
+      if (changes.length) await adminFetch("/api/admin/products/order", { changes });
       setMessage(successMessage);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "No se pudo guardar el orden.");
+      void fetchProducts();
     }
 
     setSavingOrder(false);

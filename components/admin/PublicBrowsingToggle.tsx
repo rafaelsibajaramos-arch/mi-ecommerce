@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from 'react';
+import { forgetDisplaySettings, getDisplaySettings } from "@/lib/displaySettings";
 import { supabase } from '@/lib/supabase';
 export default function PublicBrowsingToggle() {
   const [enabled, setEnabled] = useState(false);
@@ -7,10 +8,8 @@ export default function PublicBrowsingToggle() {
   const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState('');
   useEffect(() => {
-    fetch('/api/public-browsing', { cache: 'no-store' })
-      .then(async response => {
-        if (!response.ok) throw new Error();
-        const data = await response.json();
+    getDisplaySettings()
+      .then((data) => {
         setEnabled(data.enabled === true);
         setLoaded(true);
       })
@@ -24,6 +23,7 @@ export default function PublicBrowsingToggle() {
       const response = await fetch('/api/public-browsing', { method: 'PUT', headers: { Authorization: `Bearer ${session?.access_token || ''}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !enabled }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
+      forgetDisplaySettings();
       setEnabled(data.enabled); setMessage('Configuración guardada.');
     } catch { setMessage('No se pudo guardar. Intenta nuevamente.'); }
     finally { setBusy(false); }

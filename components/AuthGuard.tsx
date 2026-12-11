@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { getDisplaySettings } from "../lib/displaySettings";
 import { supabase } from "../lib/supabase";
 
 type AuthMode = "login" | "register";
@@ -51,30 +52,26 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const canBrowsePublicly = pathname === '/' || pathname === '/contact';
   useEffect(() => {
     if (!canBrowsePublicly) return;
-    const controller = new AbortController();
+    let active = true;
+    let checked = 0;
     const load = async () => {
-      try {
-        const response = await fetch('/api/public-browsing', {
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        const enabled = response.ok && (await response.json()).enabled === true;
-        if (!controller.signal.aborted) setPublicBrowsing(enabled);
-      } catch {
-        if (!controller.signal.aborted) setPublicBrowsing(false);
-      }
+      if (Date.now() - checked < 10_000) return;
+      checked = Date.now();
+      const settings = await getDisplaySettings().catch(() => null);
+      if (active) setPublicBrowsing(settings?.enabled === true);
     };
     void load();
-    window.addEventListener('focus', load);
+    window.addEventListener("focus", load);
     return () => {
-      window.removeEventListener('focus', load);
-      controller.abort();
+      active = false;
+      window.removeEventListener("focus", load);
     };
   }, [canBrowsePublicly]);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [mode, setMode] = useState<AuthMode>("login");
   useEffect(() => {
-    setMode(pathname === '/register' ? 'register' : 'login');
+    const timer = window.setTimeout(() => setMode(pathname === "/register" ? "register" : "login"), 0);
+    return () => window.clearTimeout(timer);
   }, [pathname]);
   const [isRecoveryFlow, setIsRecoveryFlow] = useState(false);
   const [visible, setVisible] = useState(false);
