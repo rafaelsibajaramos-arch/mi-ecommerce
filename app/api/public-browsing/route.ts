@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { createSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { publicBrowsingEnabled } from '@/lib/publicBrowsing';
+import { PUBLIC_BROWSING_UNAVAILABLE, publicBrowsingEnabled } from '@/lib/publicBrowsing';
 export const dynamic = 'force-dynamic';
 export async function GET() {
-  return NextResponse.json({ enabled: await publicBrowsingEnabled() }, { headers: { 'Cache-Control': 'no-store' } });
+  const headers = { 'Cache-Control': 'no-store' };
+  const enabled = await publicBrowsingEnabled().catch(() => null);
+  if (enabled === null) {
+    return NextResponse.json({ error: PUBLIC_BROWSING_UNAVAILABLE }, { status: 503, headers });
+  }
+  return NextResponse.json({ enabled }, { headers });
 }
 export async function PUT(request: NextRequest) {
   try {

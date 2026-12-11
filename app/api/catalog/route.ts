@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { publicBrowsingEnabled } from '@/lib/publicBrowsing';
+import { PUBLIC_BROWSING_UNAVAILABLE, publicBrowsingEnabled } from '@/lib/publicBrowsing';
 import { createClient as createServerClient } from '@/lib/supabase/server';
 
 export const runtime = "nodejs";
@@ -89,6 +89,7 @@ function getVariantStock(product: Product, variant: ProductVariant) {
 
 async function loadCatalogSnapshot(): Promise<CatalogSnapshot> {
     const supabase = getSupabase();
+    const signal = AbortSignal.timeout(8_000);
 
     const { data: productsData, error: productsError } = await supabase
       .from("products")
@@ -97,7 +98,8 @@ async function loadCatalogSnapshot(): Promise<CatalogSnapshot> {
       )
       .eq("is_active", true)
       .order("sort_order", { ascending: true })
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false })
+      .abortSignal(signal);
 
     if (productsError) throw new Error(productsError.message);
 
@@ -120,6 +122,7 @@ async function loadCatalogSnapshot(): Promise<CatalogSnapshot> {
             .eq("is_active", true)
             .order("sort_order", { ascending: true })
             .order("created_at", { ascending: true })
+            .abortSignal(signal)
         : Promise.resolve({ data: [], error: null }),
       compositeIds.length
         ? supabase
@@ -127,6 +130,7 @@ async function loadCatalogSnapshot(): Promise<CatalogSnapshot> {
             .select("id, product_id, child_product_id, child_variant_id, quantity, sort_order")
             .in("product_id", compositeIds)
             .order("sort_order", { ascending: true })
+            .abortSignal(signal)
         : Promise.resolve({ data: [], error: null }),
     ]);
 
@@ -159,12 +163,14 @@ async function loadCatalogSnapshot(): Promise<CatalogSnapshot> {
               .from("products")
               .select("id, stock, is_active, product_type, fallback_to_general_licenses")
               .in("id", childProductIds)
+              .abortSignal(signal)
           : Promise.resolve({ data: [], error: null }),
         childVariantIds.length
           ? supabase
               .from("product_variants")
               .select("id, product_id, stock, is_active")
               .in("id", childVariantIds)
+              .abortSignal(signal)
           : Promise.resolve({ data: [], error: null }),
       ]);
 
@@ -300,20 +306,43 @@ async function loadCatalogSnapshot(): Promise<CatalogSnapshot> {
     };
 }
 
+let pendingSnapshot: Promise<CatalogSnapshot> | undefined;
+
+function getCatalogSnapshot() {
+  return pendingSnapshot ??= loadCatalogSnapshot().finally(() => {
+    pendingSnapshot = undefined;
+  });
+}
+
 export async function GET(request: NextRequest) {
   try {
-    if (!(await publicBrowsingEnabled())) {
+    const enabled = await publicBrowsingEnabled().catch(() => null);
+    if (enabled === null) {
+      return NextResponse.json({ ok: false, error: PUBLIC_BROWSING_UNAVAILABLE }, {
+        status: 503,
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
+    if (!enabled) {
       const auth = await createServerClient();
       const { data, error } = await auth.auth.getUser();
       if (error || !data.user) return NextResponse.json({ error: 'Inicia sesión para consultar el catálogo.' }, { status: 401 });
     }
     const params = request.nextUrl.searchParams;
     const page = Math.max(1, Number(params.get("page") || 1));
-    const pageSize = Math.max(1, Math.min(100, Number(params.get("pageSize") || 12)));
+    const pageSize = params.get("view") === "storefront"
+      ? 2_000
+      : Math.max(1, Math.min(100, Number(params.get("pageSize") || 12)));
     const category = (params.get("category") || "Todas").trim();
     const search = (params.get("search") || "").trim().toLowerCase();
 
-    const snapshot = await loadCatalogSnapshot();
+    const snapshot = await getCatalogSnapshot().catch(() => null);
+    if (!snapshot) {
+      return NextResponse.json({ ok: false, error: 'El catálogo no está disponible temporalmente.' }, {
+        status: 503,
+        headers: { 'Cache-Control': 'no-store' },
+      });
+    }
     const filtered = snapshot.items.filter((item) => {
       if (category !== "Todas" && (item.product.category || "") !== category) return false;
       if (!search) return true;

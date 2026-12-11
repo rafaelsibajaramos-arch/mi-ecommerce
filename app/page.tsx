@@ -534,64 +534,49 @@ export default function HomePage() {
     setMessage("");
 
     if (showLoader) {
+      const signal = AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS);
       try {
-        const pageSize = 100;
-        const firstResponse = await fetch(`/api/catalog?page=1&pageSize=${pageSize}`, {
+        const response = await fetch("/api/catalog?view=storefront", {
           cache: "no-store",
-          signal: AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS),
+          signal,
         });
-        const firstResult = (await firstResponse.json().catch(() => null)) as {
+        const result = (await response.json().catch(() => null)) as {
           ok?: boolean;
           items?: CatalogItem[];
-          total?: number;
           comboChildProductIds?: string[];
           comboChildVariantIds?: string[];
           error?: string;
         } | null;
 
-        if (!firstResponse.ok || !firstResult?.ok) {
-          throw new Error(firstResult?.error || "Catalog API unavailable.");
-          throw new Error(firstResult?.error || `CatÃ¡logo no disponible (HTTP ${firstResponse.status}).`);
-        }
-
-        const allItems = [...(firstResult.items || [])];
-        const total = Number(firstResult.total || allItems.length);
-        let page = 2;
-
-        while (allItems.length < total && page <= 20) {
-          const nextResponse = await fetch(`/api/catalog?page=${page}&pageSize=${pageSize}`, {
-            cache: "no-store",
-            signal: AbortSignal.timeout(SUPABASE_QUERY_TIMEOUT_MS),
-          });
-          const nextResult = (await nextResponse.json().catch(() => null)) as {
-            ok?: boolean;
-            items?: CatalogItem[];
-            error?: string;
-          } | null;
-
-          if (!nextResponse.ok || !nextResult?.ok) {
-            throw new Error(nextResult?.error || "Catalog API unavailable.");
-            throw new Error(nextResult?.error || `CatÃ¡logo no disponible (HTTP ${nextResponse.status}).`);
-          }
-
-          const nextItems = nextResult.items || [];
-          if (nextItems.length === 0) break;
-          allItems.push(...nextItems);
-          page += 1;
-        }
-
         if (requestId !== catalogRequestIdRef.current) return;
 
+        if (response.status === 401 || response.status >= 500) {
+          setMessage(result?.error || "No se pudo cargar el catálogo.");
+          setLoading(false);
+          return;
+        }
+
+        if (!response.ok || !result?.ok) {
+          throw new Error(result?.error || "No se pudo cargar el catálogo.");
+        }
+
+        const allItems = result.items || [];
         catalogItemsRef.current = allItems;
-        comboChildProductIdsRef.current = new Set(firstResult.comboChildProductIds || []);
-        comboChildVariantIdsRef.current = new Set(firstResult.comboChildVariantIds || []);
+        comboChildProductIdsRef.current = new Set(result.comboChildProductIds || []);
+        comboChildVariantIdsRef.current = new Set(result.comboChildVariantIds || []);
         setAllCatalogItems(allItems);
         catalogDirtyRef.current = false;
         setLoading(false);
         setMessage("");
         return;
       } catch {
-        // Si la API cacheada falla, conservamos el fallback directo existente.
+        if (requestId !== catalogRequestIdRef.current) return;
+        if (signal.aborted) {
+          setMessage("El catálogo no está disponible temporalmente.");
+          setLoading(false);
+          return;
+        }
+        // Si la API falla, conservamos el fallback directo existente.
       }
     }
 
