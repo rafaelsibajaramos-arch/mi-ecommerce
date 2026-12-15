@@ -24,7 +24,6 @@ export default function NequiRequest() {
   const [data, setData] = useState<Data>();
   const [offset, setOffset] = useState(0);
   const [sender, setSender] = useState("");
-  const formRef = useRef<HTMLFormElement>(null);
   const [message, setMessage] = useState("");
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -75,15 +74,6 @@ export default function NequiRequest() {
     document.addEventListener("visibilitychange", clear);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", clear); };
   }, [data, offset]);
-
-  function restart(item: Data["items"][number]) {
-    attempt.current = null;
-    setSender([item.nombres, item.apellidos].filter(Boolean).join(" "));
-    setAmount(String(item.monto));
-    setMessage("Revisa los datos y pulsa Registrar solicitud. Si ya transferiste, no vuelvas a enviar el dinero.");
-    formRef.current?.scrollIntoView({ behavior:"smooth", block:"center" });
-    formRef.current?.querySelector("input")?.focus({ preventScroll:true });
-  }
 
   const destination = !loadError && data?.settings.disponible ? data.settings.destino : null;
   async function copy() {
@@ -147,7 +137,7 @@ export default function NequiRequest() {
           "Consultando disponibilidad…"}
       </p>}
     </section>
-    {destination && <form ref={formRef} onSubmit={submit} className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.035] p-5 sm:p-7">
+    {destination && <form onSubmit={submit} className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.035] p-5 sm:p-7">
       <h2 className="text-xl font-bold">Datos del envío</h2>
       <label className="block text-sm">Nombre completo de quien transfirió
         <input className={field} name="sender" value={sender} onChange={e=>setSender(e.target.value)}
@@ -184,11 +174,6 @@ export default function NequiRequest() {
           {r.estado==="PENDIENTE" && <> · <MatchCountdown deadline={r.vence} offset={offset}/></>}
         </span>
       </div>
-      {r.estado==="VENCIDA" && <div className="space-y-2 border-t border-white/10 pt-3">
-        <p className="text-white/75">Pasaron los cinco minutos sin encontrar el pago. Crea otra solicitud. Si ya pagaste, no repitas la transferencia.</p>
-        {destination && <button type="button" className="mr-4 rounded-xl border border-white/20 px-3 py-2 font-semibold hover:bg-white/10"
-          disabled={busy || refreshing} onClick={()=>restart(r)}>Nueva solicitud</button>}
-      </div>}
     </div>)}
   </main>;
 }
