@@ -166,7 +166,8 @@ export default function NequiRequest() {
     {data?.items.length === 0 && <p className="text-sm text-white/60">Todavía no tienes solicitudes de Nequi directo.</p>}
     {data?.items.map((r) => <div className="space-y-3 rounded-2xl bg-white/5 p-4 text-sm" key={r.id}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div><strong>{pesos(r.monto)} COP</strong>
+        <div className="min-w-0 flex-1 basis-44"><strong>{pesos(r.monto)} COP</strong>
+          <p className="mt-1 break-words text-white/85">{[r.nombres, r.apellidos].filter(Boolean).join(" ")}</p>
           <p className="mt-1 text-xs text-white/60">{new Date(r.creado).toLocaleString("es-CO",{timeZone:"America/Bogota"})} · {r.id.slice(0, 8)}</p>
         </div>
         <span className={r.estado==="ACREDITADO" ? "text-emerald-300" : "text-amber-200"}>
