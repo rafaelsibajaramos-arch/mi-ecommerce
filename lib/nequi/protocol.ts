@@ -32,7 +32,7 @@ export function validAmount(value: unknown, min = 1, max = 9999999999): value is
 
 export function nameField(value: unknown, full = false): string | null {
   if (typeof value !== "string" || value.length > (full ? 150 : 80)) return null;
-  const clean = value.normalize("NFC").trim().replace(/[ \u00a0]+/g, " ");
+  const clean = value.normalize("NFC").replace(/[.,;:¡!¿?"“”()/–—]+/gu, " ").trim().replace(/[ \u00a0]+/g, " ");
   if (!/^[A-Za-zÁÉÍÓÚáéíóúÜüÑñ]+(?:[ '’\-][A-Za-zÁÉÍÓÚáéíóúÜüÑñ]+)*$/.test(clean)) return null;
   if (/\b(?:clave|contrase[nñ]a|token|OTP|PIN|autenticaci[oó]n|promoci[oó]n|c[oó]digo|seguridad|breb|bre[- ]b|llaves?|nequi|envi[oó]|recibiste|mandaste|publicidad)\b/iu.test(clean)) return null;
   if (clean.length < 2 || (full && !clean.includes(" "))) return null;

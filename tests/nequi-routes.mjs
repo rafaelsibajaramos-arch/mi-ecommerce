@@ -101,7 +101,7 @@ export async function checkRoutes({ service, admin, user }) {
     const available = await send(client,"recargas/nequi/solicitudes",JSON.stringify({action:"listar"}),{authorization:"Bearer client"});
     assert.equal(available.result.settings.disponible,true);
     const req = await send(client,"recargas/nequi/solicitudes",JSON.stringify({
-      attempt:randomUUID(),given:"Maria",family:"Leon",amount:27000,
+      attempt:randomUUID(),given:"MARÍA,",family:"leon.",amount:27000,
     }),{authorization:"Bearer client"});
     assert.equal(req.status,200);
     const list = () => manager({action:"listar",name:"",amount:27000,state:"",date:"",page:1});

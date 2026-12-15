@@ -233,6 +233,25 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
   assert.equal((await board("recargas",7321)).total,1);
   assert.equal(await cash(saved),7321);
   console.log("OK cierre diario, abono conservado y disponible histórico");
+  const repeat = await client();
+  const original = await ask(repeat, 7625, "DÁNA", "Navarro");
+  const remaining = [await ask(repeat, 7625, "gabriela", "NAVARRO"), await ask(repeat, 7625)];
+  const transfer = send(7625);
+  await Promise.all([call("notificaciones",transfer),call("notificaciones",transfer)]);
+  assert.equal((await lookup(transfer)).recarga_id,original);
+  assert.equal(await cash(repeat),7625);
+  assert.equal((await board("revision",7625)).total,0);
+  assert.equal((await board("buscando",7625)).total,2);
+  for (const id of remaining) await expire(id);
+  assert.equal((await board("recargas",7625,"VENCIDA")).total,2);
+  await call("notificaciones",transfer);
+  assert.equal(await cash(repeat),7625);
+  await ask(repeat,7626,"Danna Gabriela","Navarro");
+  const different=send(7626);
+  await call("notificaciones",different);
+  assert.equal(await state(different),"PENDIENTE");
+  assert.equal(await cash(repeat),7625);
+  console.log("OK misma cuenta, 3 solicitudes, 1 abono, 2 vencimientos, DÁNA y Danna");
   const first = await board("recargas"),
     next = await board("recargas", null, null, 2);
   assert.ok(first.total > 15 && next.items.length > 0);

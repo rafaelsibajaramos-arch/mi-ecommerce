@@ -84,7 +84,7 @@ export default function NequiRequest() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || inFlight.current || !destination) return;
-    const words = sender.trim().split(/\s+/);
+    const words = sender.normalize("NFC").replace(/[.,;:¡!¿?"“”()/’'–—-]+/gu, " ").trim().split(/\s+/);
     if (words.length < 2) {
       setMessage("Escribe al menos un nombre y un apellido de quien transfirió.");
       return;

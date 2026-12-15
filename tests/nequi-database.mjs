@@ -65,6 +65,7 @@ try {
   console.log("OK migración · amplía las activas y conserva las vencidas");
   await pool.query("begin;"+readFileSync("supabase/migrations/20261215040300_nequi_cierre_diario.sql","utf8")+"commit;");
   assert.equal(await scalar("select plazo_minutos from nequi_solicitudes where monto=2018"),5);
+  await pool.query("begin;"+readFileSync("supabase/migrations/20261215155914_nequi_solicitudes_misma_cuenta.sql","utf8")+"commit;");
   // Con la automatización en pausa se mantiene la revisión de casos excepcionales.
   await service.query("update nequi_config set automatico_desde=null");
   await assert.rejects(service.query("insert into wallet_topups(provider,status) values ('BREB_LLAVES','PENDING')"),/BREB_PAUSED/);
