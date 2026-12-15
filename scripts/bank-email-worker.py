@@ -209,7 +209,11 @@ def main() -> int:
     ensure_dirs()
 
     try:
-        load_env_file(ENV_FILE)
+        if ENV_FILE.exists():
+            load_env_file(ENV_FILE)
+        if os.environ.get("STREAMINGMAYOR_BREB") != "activo":
+            log("Bre-B en pausa. No se inicia el lector de correo.")
+            return 0
         validate_env()
     except Exception as exc:
         log(f"ERROR de configuración: {exc}")

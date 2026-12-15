@@ -103,7 +103,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   };
 
   const redirectByRole = (role: string | null | undefined) => {
-    if (role === "admin") router.replace("/admin");
+    if (pathname === "/account/wallet/nequi") router.replace(pathname);
+    else if (role === "admin") router.replace("/admin");
     else router.replace("/");
     router.refresh();
   };
@@ -479,7 +480,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
         className={showAuthModal ? "pointer-events-none select-none brightness-50 transition duration-500" : "transition duration-500"}
         aria-hidden={showAuthModal}
       >
-        {children}
+        {pathname === "/account/wallet/nequi" && (checkingAuth || !isLoggedIn) ? null : children}
       </div>
 
       {showAuthModal && (

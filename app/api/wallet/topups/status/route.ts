@@ -4,6 +4,8 @@ import { createSupabaseAdmin } from "../../../../../lib/supabaseAdmin";
 import { tryAutoApproveBankTopup } from "../../../../../lib/bankTopups";
 import { getWalletTopupByReference } from "../../../../../lib/walletTopups";
 
+import { brebActivo } from "@/lib/recargas";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -69,12 +71,12 @@ export async function POST(request: NextRequest) {
       return jsonError("La recarga no existe o no te pertenece.", 404);
     }
 
-    if (String(topup.status || "PENDING").toUpperCase() === "PENDING") {
+    if (brebActivo && String(topup.status || "PENDING").toUpperCase() === "PENDING") {
       topup = await tryAutoApproveBankTopup(supabaseAdmin, topup.id, topup);
     }
 
     return NextResponse.json(
-      { ok: true, topup },
+      { ok: true, topup, paused: !brebActivo },
       { headers: { "Cache-Control": "no-store, max-age=0" } }
     );
   } catch (error) {

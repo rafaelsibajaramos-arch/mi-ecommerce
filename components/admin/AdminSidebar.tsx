@@ -1,4 +1,5 @@
 "use client";
+import { brebActivo } from "@/lib/recargas";
 
 import Link from "next/link";
 import PublicBrowsingToggle from './PublicBrowsingToggle';
@@ -11,8 +12,9 @@ const adminLinks = [
   { href: "/admin/products", label: "Productos" },
   { href: "/admin/users", label: "Usuarios" },
   { href: "/admin/wallet", label: "Wallet" },
-  { href: "/admin/recargas-automaticas", label: "Recargas automáticas" },
-  { href: "/admin/promociones-recargas", label: "Promociones" },
+  { href: "/admin/nequi", label: "Monitor de recargas Nequi" },
+  { href: "/admin/recargas-automaticas", label: brebActivo ? "Recargas automáticas" : "Historial Bre-B · Pausado" },
+  ...(brebActivo ? [{ href: "/admin/promociones-recargas", label: "Promociones" }] : []),
   { href: "/admin/license-alerts", label: "Alertas" },
 ];
 
@@ -91,6 +93,7 @@ export default function AdminSidebar() {
 
     // 👈 NUEVO: cuenta alertas de recargas demoradas (status OPEN) leyendo directo desde Supabase
     const fetchTopupAlerts = async () => {
+      if (!brebActivo) return;
       try {
         const { count, error } = await supabase
           .from("wallet_topup_alerts")

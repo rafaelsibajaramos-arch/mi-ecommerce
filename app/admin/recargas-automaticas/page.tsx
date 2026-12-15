@@ -1,4 +1,5 @@
 "use client";
+import { brebActivo } from "@/lib/recargas";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabase";
@@ -797,10 +798,11 @@ export default function RecargasAutomaticasPage() {
       <div>
         <p className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-500">Admin</p>
         <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-          Recargas automáticas
+          {brebActivo ? "Recargas automáticas" : "Historial Bre-B · Pausado"}
         </h1>
         <p className="mt-2 text-sm text-slate-600 sm:text-base">
-          Centro único para recargas Bre-B / Llaves: historial, alertas anti-fraude y pagos del banco.
+          {brebActivo ? "Historial, alertas y pagos del banco. " :
+            "Se conservan los pagos y solicitudes anteriores. La recepción y la acreditación por correo están pausadas. "}
           Los datos se actualizan al presionar el botón Actualizar o al recargar la página.
         </p>
       </div>
@@ -971,9 +973,9 @@ export default function RecargasAutomaticasPage() {
                   const status = normalizeStatus(topup.status);
                   const badge = statusBadge(status);
                   const delay = computeDelaySeconds(topup);
-                  const canApprove = status === "PENDING";
-                  const canReject = status === "PENDING";
-                  const canVoid = !["VOIDED"].includes(status);
+                  const canApprove = brebActivo && status === "PENDING";
+                  const canReject = brebActivo && status === "PENDING";
+                  const canVoid = brebActivo && !["VOIDED"].includes(status);
 
                   return (
                     <div key={topup.id} className="p-5 md:p-6">
@@ -1152,7 +1154,7 @@ export default function RecargasAutomaticasPage() {
                         </div>
 
                         <div className="flex flex-row gap-2 md:flex-col md:items-end">
-                          {isOpen ? (
+                          {!brebActivo ? null : isOpen ? (
                             <>
                               <button
                                 type="button"
@@ -1201,7 +1203,7 @@ export default function RecargasAutomaticasPage() {
               <div className="divide-y divide-slate-200">
                 {paginatedBankPayments.map((payment) => {
                   const status = bankPaymentStatus(payment);
-                  const canVoid = !payment.is_used;
+                  const canVoid = brebActivo && !payment.is_used;
 
                   return (
                     <div key={payment.id} className="p-5 md:p-6">

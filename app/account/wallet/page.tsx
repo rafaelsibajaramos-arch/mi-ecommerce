@@ -1,7 +1,9 @@
 "use client";
+import { rutaRecarga, tituloRecarga } from "@/lib/recargas";
 import { useCurrency } from "@/context/CurrencyContext";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowDownLeft,
@@ -317,6 +319,9 @@ export default function WalletPage() {
             <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
           </button>
         </header>
+        <Link href={rutaRecarga} className="mt-4 inline-flex items-center gap-2 rounded-full bg-red-600 px-5 py-3 text-sm font-bold hover:bg-red-500">
+          <CreditCard size={17} aria-hidden="true" /> {tituloRecarga}
+        </Link>
 
         <section className="mt-5 overflow-hidden rounded-[24px] border border-violet-400/20 bg-gradient-to-br from-violet-500/20 via-slate-900/90 to-slate-950/90 shadow-[0_18px_50px_rgba(0,0,0,0.28)] backdrop-blur-xl">
           <div className="p-4 sm:p-5">

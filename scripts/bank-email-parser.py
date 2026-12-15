@@ -391,6 +391,10 @@ def process_message(imap: imaplib.IMAP4_SSL, uid: bytes, allowed_senders: set[st
 
 
 def main() -> int:
+    if os.environ.get("STREAMINGMAYOR_BREB") != "activo":
+        print("Bre-B en pausa. No se consultó el correo.")
+        return 0
+
     print("Iniciando parser Bre-B / Llaves...")
 
     imap_host = env("BANK_IMAP_HOST")

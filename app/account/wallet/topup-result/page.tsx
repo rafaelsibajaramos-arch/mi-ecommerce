@@ -1,4 +1,5 @@
 "use client";
+import { avisoPausa, brebActivo, rutaRecarga } from "@/lib/recargas";
 
 import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -101,6 +102,7 @@ function WalletTopupResultContent() {
     };
 
     const scheduleNextCheck = (syncStatus: () => Promise<void>) => {
+      if (!brebActivo) return;
       clearScheduledCheck();
 
       if (
@@ -185,6 +187,12 @@ function WalletTopupResultContent() {
           return;
         }
 
+        if (!brebActivo || result?.paused) {
+          terminalStatusReached = true;
+          clearScheduledCheck();
+          setMessage(avisoPausa);
+          return;
+        }
         setMessage("Pendiente de validación automática.");
         setLoading(false);
       } catch (error) {
@@ -192,6 +200,7 @@ function WalletTopupResultContent() {
           return;
         }
 
+        if (!brebActivo) { setMessage(avisoPausa); return; }
         setMessage(
           error instanceof Error
             ? `${error.message} Reintentaremos automáticamente.`
@@ -254,7 +263,7 @@ function WalletTopupResultContent() {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-2xl font-extrabold leading-tight sm:text-3xl">{title}</h1>
-              {(loading || isRejected || !topup) && (
+              {(loading || isRejected || !topup || (!brebActivo && !isApproved)) && (
                 <p className={`mt-1.5 text-sm ${isRejected ? "text-red-300" : "text-white/55"}`}>
                   {loading ? "Consultando estado..." : message}
                 </p>
@@ -308,7 +317,7 @@ function WalletTopupResultContent() {
               Mi billetera
             </Link>
             <Link
-              href="/recargas-automaticas"
+              href={rutaRecarga}
               className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-center text-sm font-semibold text-white/85 transition hover:bg-white/10"
             >
               Nueva recarga

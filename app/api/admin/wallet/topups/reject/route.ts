@@ -1,3 +1,5 @@
+import { brebActivo } from "@/lib/recargas";
+import { pausaBreB } from "@/lib/brebPausado";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { createSupabaseAdmin } from "../../../../../../lib/supabaseAdmin";
@@ -27,6 +29,7 @@ function createSupabaseUserClientFromToken(token: string) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!brebActivo) return pausaBreB();
   try {
     const token = getBearerToken(request);
     if (!token) return jsonError("No autorizado.", 401);

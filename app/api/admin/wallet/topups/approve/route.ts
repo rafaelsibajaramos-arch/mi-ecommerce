@@ -1,3 +1,5 @@
+import { brebActivo } from "@/lib/recargas";
+import { pausaBreB } from "@/lib/brebPausado";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { createSupabaseAdmin } from "../../../../../../lib/supabaseAdmin";
@@ -55,6 +57,7 @@ async function requireAdmin(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!brebActivo) return pausaBreB();
   try {
     const { user, supabaseAdmin } = await requireAdmin(request);
     const body = await request.json();

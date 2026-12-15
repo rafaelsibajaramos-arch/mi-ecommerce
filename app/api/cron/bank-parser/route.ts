@@ -5,6 +5,8 @@ import { createSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 import { approveTopupWithBankPayment, payerNamesMatch } from "../../../../lib/bankTopups";
 import { creditWalletTopup, getWalletTopupById } from "../../../../lib/walletTopups";
 
+import { brebActivo } from "@/lib/recargas";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // segundos máx en Vercel
@@ -348,6 +350,7 @@ async function repairIncompleteBankMatches(supabaseAdmin: ReturnType<typeof crea
 
 // ===== Handler principal =====
 export async function GET(request: NextRequest) {
+    if (!brebActivo) return NextResponse.json({ ok: true, paused: true }, { headers: { "Cache-Control": "no-store" } });
     // 🔒 Protección del endpoint
     const auth = request.headers.get("authorization");
     if (auth !== `Bearer ${env("CRON_SECRET")}`) {

@@ -1,4 +1,5 @@
 "use client";
+import { rutaRecarga, tituloRecarga } from "@/lib/recargas";
 import { useCurrency } from "@/context/CurrencyContext";
 
 import Link from "next/link";
@@ -749,7 +750,7 @@ export default function HomePage() {
 
             <div className="mt-7 md:mt-8">
               <Link
-                href="/recargas-automaticas"
+                href={rutaRecarga}
                 className="relative inline-flex h-[52px] items-center gap-2.5 overflow-hidden rounded-full border border-red-500/75 bg-[#0f111a]/95 px-8 text-[13px] font-semibold uppercase tracking-widest text-white transition-all duration-200 hover:-translate-y-0.5 hover:border-red-500 active:scale-[0.98]"
                 style={{
                   boxShadow: "0 0 0 1px rgba(220,55,35,0.18), 0 0 18px 2px rgba(210,50,30,0.32), 0 8px 36px rgba(200,40,20,0.28)"
@@ -764,7 +765,7 @@ export default function HomePage() {
                 {/* Punto pulsante */}
                 <span className="relative h-[7px] w-[7px] flex-shrink-0 rounded-full bg-red-500"
                   style={{ animation: "pulse 1.8s ease-in-out infinite", boxShadow: "0 0 7px 2px rgba(255,60,30,0.9), 0 0 14px 4px rgba(255,60,30,0.4)" }} />
-                Recarga Automática
+                {tituloRecarga}
               </Link>
             </div>
 

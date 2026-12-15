@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { createSupabaseAdmin } from "../../../../../lib/supabaseAdmin";
 import { listActiveTopupPromotions, type TopupPromotionRow } from "../../../../../lib/topupPromotions";
 
+import { brebActivo } from "@/lib/recargas";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -41,6 +43,7 @@ function normalizePromotion(row: TopupPromotionRow) {
 }
 
 export async function GET() {
+  if (!brebActivo) return jsonNoStore({ ok: true, paused: true, promotions: [] });
   try {
     const supabaseAdmin = createSupabaseAdmin();
     const promotions = await listActiveTopupPromotions({

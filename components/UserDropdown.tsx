@@ -1,4 +1,5 @@
 "use client";
+import { rutaRecarga, tituloRecarga } from "@/lib/recargas";
 import { useCurrency } from "@/context/CurrencyContext";
 import CurrencySelector from "@/components/CurrencySelector";
 
@@ -72,12 +73,7 @@ export default function UserDropdown({ isAdmin = false }: { isAdmin?: boolean })
 
   useEffect(() => {
     const initialTimer = window.setTimeout(() => {
-      try {
-        const cachedProfile = window.localStorage.getItem(PROFILE_CACHE_KEY);
-
-        // La sesión real determina el menú; no mostrar perfiles de sesiones anteriores.
-      } catch {}
-
+      // La sesión real determina el menú.
       void loadProfile();
     }, 0);
 
@@ -301,13 +297,13 @@ export default function UserDropdown({ isAdmin = false }: { isAdmin?: boolean })
                 <span>Mi billetera</span>
               </Link>
 
-<Link href="/recargas-automaticas" onClick={() => setOpen(false)} className={itemClass}>
+<Link href={rutaRecarga} onClick={() => setOpen(false)} className={itemClass}>
                 <span className={iconWrapClass}>
                   <svg viewBox="0 0 24 24" className="h-4 w-4 min-[390px]:h-5 min-[390px]:w-5 md:h-4 md:w-4" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />
                   </svg>
                 </span>
-                <span>Recargas automáticas</span>
+                <span>{tituloRecarga}</span>
               </Link>
 
               <Link href="/account/orders" onClick={() => setOpen(false)} className={itemClass}>
