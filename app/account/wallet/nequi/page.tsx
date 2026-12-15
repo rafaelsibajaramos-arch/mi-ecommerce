@@ -4,20 +4,27 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, Copy, RefreshCw, Smartphone } from "lucide-react";
 import { adminFetch as authenticatedFetch } from "@/lib/adminFetch";
+import { MatchCountdown } from "@/components/nequi/MatchCountdown";
 
 type Data = {
-  settings: { destino: string | null; disponible: boolean; vigencia_minutos: number };
-  items: { id: string; monto: number; estado: string; creado: string }[];
+  ahora: string;
+  settings: { destino: string | null; disponible: boolean; automatico: boolean; vigencia_minutos: number };
+  items: { id: string; monto: number; estado: string; creado: string; vence: string; nombres: string; apellidos: string }[];
 };
 const endpoint = "/api/recargas/nequi/solicitudes";
 const field = "mt-2 w-full rounded-2xl border border-white/15 bg-white/5 p-3.5 text-base text-white outline-none focus:border-red-400";
 const states: Record<string, string> = {
-  PENDIENTE: "En revisión", VERIFICADO: "Pago verificado", ACREDITADO: "Saldo acreditado", DESCARTADO: "Descartada",
+  PENDIENTE: "Buscando pago", VERIFICADO: "Pago verificado", ACREDITADO: "Saldo acreditado",
+  DESCARTADO: "Anulada", VENCIDA: "Vencida", COINCIDENCIA_ENCONTRADA: "Coincidencia en revisión",
 };
 const pesos = (n: number) => "$" + n.toLocaleString("es-CO");
 
 export default function NequiRequest() {
   const [data, setData] = useState<Data>();
+  const [offset, setOffset] = useState(0);
+  const [given, setGiven] = useState("");
+  const [family, setFamily] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
   const [message, setMessage] = useState("");
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -32,6 +39,7 @@ export default function NequiRequest() {
     setRefreshing(true);
     try {
       const result = await authenticatedFetch<Data>(endpoint, { action: "listar" });
+      setOffset(Date.parse(result.ahora) - Date.now());
       setData(result);
       setLoadError(false);
       setCopied(false);
@@ -42,6 +50,27 @@ export default function NequiRequest() {
     const timer = setTimeout(() => { void load(); }, 0);
     return () => clearTimeout(timer);
   }, [load]);
+
+  useEffect(() => {
+    if (!data || busy || refreshing || loadError) return;
+    const waits = data.items.filter(item => item.estado === "PENDIENTE")
+      .map(item => Date.parse(item.vence) - offset - Date.now() + 200);
+    if (!waits.length) return;
+    const sync = () => { if (document.visibilityState === "visible") void load(); };
+    const timer = setTimeout(sync, Math.max(1000, Math.min(20000, ...waits)));
+    document.addEventListener("visibilitychange", sync);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", sync); };
+  }, [data, busy, refreshing, loadError, load, offset]);
+
+  function restart(item: Data["items"][number]) {
+    attempt.current = null;
+    setGiven(item.nombres);
+    setFamily(item.apellidos);
+    setAmount(String(item.monto));
+    setMessage("Revisa los datos y pulsa Registrar solicitud. Si ya transferiste, no vuelvas a enviar el dinero.");
+    formRef.current?.scrollIntoView({ behavior:"smooth", block:"center" });
+    formRef.current?.querySelector("input")?.focus({ preventScroll:true });
+  }
 
   const destination = !loadError && data?.settings.disponible ? data.settings.destino : null;
   async function copy() {
@@ -68,9 +97,10 @@ export default function NequiRequest() {
     try {
       const result = await authenticatedFetch<{ id: string }>(endpoint, { ...payload, attempt: attempt.current.id });
       attempt.current = null;
-      form.reset();
+      setGiven("");
+      setFamily("");
       setAmount("");
-      setMessage("Solicitud " + result.id.slice(0,8) + " registrada. Revisaremos el ingreso en Nequi. Evita repetir el pago.");
+      setMessage("Solicitud " + result.id.slice(0,8) + " registrada. Consulta su estado abajo. Evita repetir el pago.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Revisa el historial antes de reintentar.");
     } finally { await load(); setBusy(false); }
@@ -94,7 +124,7 @@ export default function NequiRequest() {
             {copied ? <Check size={16}/> : <Copy size={16}/>} {copied ? "Copiado" : "Copiar"}
           </button>
         </div>
-        <p className="mt-4 text-sm leading-6 text-white/80">Registra una solicitud por transferencia, hasta {data?.settings.vigencia_minutos} minutos antes o después del envío. El saldo se acredita tras la verificación del administrador.</p>
+        <p className="mt-4 text-sm leading-6 text-white/80">Registra el envío en los {data?.settings.vigencia_minutos} minutos siguientes a la transferencia. Buscaremos el pago durante <strong>5 minutos</strong>. {data?.settings.automatico ? "Si hay una coincidencia única de nombre, apellido y monto exacto, el saldo se acredita automáticamente." : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
       </> : <p className="mt-3 text-sm leading-6 text-amber-200" role="status">
         {loadError ? "No pudimos consultar el servicio. Actualiza antes de enviar dinero." :
           data ? "Las nuevas recargas están en pausa. Espera a que aparezca el número de destino antes de transferir." :
@@ -102,15 +132,15 @@ export default function NequiRequest() {
       </p>}
       <p className="mt-3 text-xs leading-5 text-white/65">Bre-B y Llaves están en pausa. Si ya pagaste por ese medio, <Link className="text-white underline" href="/contact">contacta con soporte</Link> con tu referencia y evita pagar otra vez.</p>
     </section>
-    {destination && <form onSubmit={submit} className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.035] p-5 sm:p-7">
+    {destination && <form ref={formRef} onSubmit={submit} className="space-y-4 rounded-3xl border border-white/10 bg-white/[0.035] p-5 sm:p-7">
       <div><h2 className="text-xl font-bold">Datos del envío</h2>
         <p className="mt-1 text-sm text-white/65">Escribe los datos del titular que envía el dinero.</p></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block text-sm">Nombres
-          <input className={field} name="given" placeholder="Dana Gabriela" required maxLength={80} />
+          <input className={field} name="given" value={given} onChange={e=>setGiven(e.target.value)} placeholder="Dana Gabriela" required maxLength={80} />
         </label>
         <label className="block text-sm">Apellidos
-          <input className={field} name="family" placeholder="Navarro" required maxLength={80} />
+          <input className={field} name="family" value={family} onChange={e=>setFamily(e.target.value)} placeholder="Navarro" required maxLength={80} />
         </label>
       </div>
       <label className="block text-sm">Monto exacto en pesos colombianos
@@ -134,10 +164,22 @@ export default function NequiRequest() {
       </button>
     </div>
     {data?.items.length === 0 && <p className="text-sm text-white/60">Todavía no tienes solicitudes de Nequi directo.</p>}
-    {data?.items.map((r) => <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/5 p-4 text-sm" key={r.id}>
-      <div><strong>{pesos(r.monto)} COP</strong>
-        <p className="mt-1 text-xs text-white/60">{new Date(r.creado).toLocaleString("es-CO",{timeZone:"America/Bogota"})} · {r.id.slice(0, 8)}</p></div>
-      <span className={r.estado==="ACREDITADO" ? "text-emerald-300" : "text-amber-200"}>{states[r.estado] || r.estado}</span>
+    {data?.items.map((r) => <div className="space-y-3 rounded-2xl bg-white/5 p-4 text-sm" key={r.id}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><strong>{pesos(r.monto)} COP</strong>
+          <p className="mt-1 text-xs text-white/60">{new Date(r.creado).toLocaleString("es-CO",{timeZone:"America/Bogota"})} · {r.id.slice(0, 8)}</p>
+        </div>
+        <span className={r.estado==="ACREDITADO" ? "text-emerald-300" : "text-amber-200"}>
+          {states[r.estado] || r.estado}
+          {r.estado==="PENDIENTE" && <> · <MatchCountdown deadline={r.vence} offset={offset}/></>}
+        </span>
+      </div>
+      {r.estado==="VENCIDA" && <div className="space-y-2 border-t border-white/10 pt-3">
+        <p className="text-white/75">Pasaron los cinco minutos sin encontrar el pago. Crea otra solicitud. Si ya pagaste, no repitas la transferencia.</p>
+        {destination && <button type="button" className="mr-4 rounded-xl border border-white/20 px-3 py-2 font-semibold hover:bg-white/10"
+          disabled={busy || refreshing} onClick={()=>restart(r)}>Nueva solicitud</button>}
+        <Link className="text-white underline" href="/contact">Contactar con soporte</Link>
+      </div>}
     </div>)}
   </main>;
 }

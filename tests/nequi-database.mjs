@@ -51,6 +51,10 @@ try {
   await pool.query("begin;"+migration+"commit;");
   const pauseSql=readFileSync("supabase/migrations/20261215000128_pausar_breb.sql","utf8");
   await pool.query("begin;"+pauseSql+"commit;");
+  const autoSql=readFileSync("supabase/migrations/20261215024033_nequi_match_automatico.sql","utf8");
+  await pool.query("begin;"+autoSql+"commit;");
+  // Con la automatización en pausa se mantiene la revisión de casos excepcionales.
+  await service.query("update nequi_config set automatico_desde=null");
   await assert.rejects(service.query("insert into wallet_topups(provider,status) values ('BREB_LLAVES','PENDING')"),/BREB_PAUSED/);
   await assert.rejects(service.query("insert into bank_payment_notifications(provider) values('BREB_LLAVES')"),/BREB_PAUSED/);
   await assert.rejects(service.query("update wallet_topups set status='APPROVED'"),/BREB_PAUSED/);
@@ -143,6 +147,8 @@ try {
   assert.ok(await scalar("select count(*)::int from nequi_auditoria where registro=$1",[id1])>=4);
   assert.equal(await scalar("select has_function_privilege('authenticated','nq_admin(uuid,text,uuid,jsonb)','EXECUTE')"),false);
   assert.equal(await scalar("select has_table_privilege('anon','nequi_notificaciones','SELECT')"),false);
+  const { checkAuto } = await import("./nequi-automatico.mjs");
+  await checkAuto({service,scalar,call,send,lookup,state,admin,user,device,manage,uuid,balance});
   await manage("revocar",device);
   assert.equal((await customer()).settings.disponible,false);
   assert.equal((await customer()).settings.destino,null);
@@ -154,6 +160,9 @@ try {
     await checkRoutes({service,admin,user});
     assert.equal(await balance(),50000);
   }
+  await pool.query(readFileSync("supabase/rollback/20261215024033_nequi_match_automatico.sql","utf8"));
+  assert.equal((await customer()).settings.automatico,false);
+  assert.equal(await balance(),50000);
   await pool.query(readFileSync("supabase/rollback/20261215000128_pausar_breb.sql","utf8"));
   await service.query("update wallet_topups set status='APPROVED' where provider='BREB_LLAVES'");
   assert.equal(await scalar("select status from wallet_topups where provider='BREB_LLAVES'"),"APPROVED");

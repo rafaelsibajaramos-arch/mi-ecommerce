@@ -28,7 +28,7 @@ export async function checkRoutes({ service, admin, user }) {
         "select codigo_hash,clave_publica,revocado from nequi_dispositivos where id=$1",[id("id")]);
       return Response.json(req.headers.get("accept")?.includes("object+json") ? rows[0] : rows);
     }
-    const rpc = path.pathname.match(/^\/rest\/v1\/rpc\/(nq_ingreso|nq_admin|nq_solicitar|nq_panel|nq_cliente)$/)?.[1];
+    const rpc = path.pathname.match(/^\/rest\/v1\/rpc\/(nq_ingreso|nq_admin|nq_solicitar|nq_panel|nq_tablero|nq_anular|nq_cliente)$/)?.[1];
     if (rpc && req.method === "POST") {
       const b = await req.json();
       const fields = Object.keys(b);
@@ -108,10 +108,19 @@ export async function checkRoutes({ service, admin, user }) {
     const pending = (await list()).result.items;
     assert.equal(pending.length,1);
     const id = pending[0].id;
-    assert.equal(pending[0].estado,"REVISION_MANUAL");
-    assert.equal((await manager({action:"clasificar",id,given:"María",family:"León"})).status,200);
-    assert.equal((await list()).result.items[0].recarga_id,req.result.id);
-    assert.equal((await manager({action:"acreditar",id})).status,409);
+    assert.equal(pending[0].estado,"ACREDITADO");
+    assert.equal(pending[0].automatico,true);
+    const today=await manager({action:"listar",section:"recargas",date:"hoy",name:"",amount:27000,page:1});
+    assert.equal(today.result.acreditado,27000);
+    assert.equal(today.result.items[0].solicitud,req.result.id);
+    assert.equal((await manager({action:"clasificar",id,given:"María",family:"León"})).status,409);
+    assert.equal((await manager({action:"acreditar",id})).result.repeated,true);
+    const cancel={action:"anular",kind:"solicitud",id:req.result.id,expected:"ACREDITADO",reason:"Prueba de reversión"};
+    assert.equal((await manager(cancel,"client")).status,403);
+    assert.equal((await manager({...cancel,reason:" "})).status,400);
+    assert.equal((await manager(cancel)).result.reversed,true);
+    assert.equal((await manager(cancel)).status,409);
+    assert.equal((await list()).result.items[0].estado,"DESCARTADO");
     assert.equal((await phone("revocar",{})).result.status,"REVOKED");
     assert.equal((await phone("notificaciones",event)).status,401);
     assert.deepEqual(unexpected,[]);

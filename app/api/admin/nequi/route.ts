@@ -17,14 +17,21 @@ export async function POST(request: NextRequest) {
   const db = ctx.db;
 
   if (action === "listar") {
-    const date = typeof b.date === "string" ? b.date : "";
+    const section = b.section ?? "banco";
+    if (typeof section !== "string" || !["recargas","buscando","matches","disponibles","revision","banco"].includes(section))
+      return fail("Sección inválida.");
+    const date = b.date === "hoy"
+      ? new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Bogota" }).format(new Date())
+      : typeof b.date === "string" ? b.date : "";
     const start = date ? Date.parse(date + "T00:00:00-05:00") : null;
-    if ((date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start))) ||
+    if ((date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start) ||
+        new Date(start as number).toISOString().slice(0, 10) !== date)) ||
         !validAmount(b.page, 1, 100000) || typeof b.name !== "string" || b.name.length > 150 ||
-        (b.amount !== null && !validAmount(b.amount)) || (b.state && !states.includes(String(b.state)))) {
+        (b.amount !== null && !validAmount(b.amount)) || (b.state && (typeof b.state !== "string" || ![...states,"VENCIDA"].includes(b.state)))) {
       return fail("Filtros inválidos.");
     }
-    const { data, error } = await db.rpc("nq_panel", {
+    const { data, error } = await db.rpc("nq_tablero", {
+      p_seccion: section,
       p_nombre: b.name.trim() || null, p_monto: b.amount, p_estado: b.state || null,
       p_desde: start === null ? null : new Date(start).toISOString(),
       p_hasta: start === null ? null : new Date(start + 86400000).toISOString(), p_page: b.page,
@@ -36,6 +43,17 @@ export async function POST(request: NextRequest) {
     const { data, error } = await db.from("nequi_auditoria").select("accion,anterior,nuevo,fecha,admin_id")
       .eq("registro", b.id).eq("entidad", "evento").order("fecha", { ascending: false });
     return error ? dbError(error) : json({ history: data });
+  }
+
+  if (action === "anular") {
+    const reason = typeof b.reason === "string" ? b.reason.trim() : "";
+    if (!isUuid(b.id) || (b.kind !== "banco" && b.kind !== "solicitud") ||
+        typeof b.expected !== "string" || !states.includes(b.expected) || reason.length < 3 || reason.length > 200)
+      return fail("Revisa la operación e indica un motivo de entre 3 y 200 caracteres.");
+    const { data, error } = await db.rpc("nq_anular", {
+      p_admin: ctx.user.id, p_id: b.id, p_tipo: b.kind, p_estado: b.expected, p_motivo: reason,
+    });
+    return error ? dbError(error) : json(data);
   }
 
   let id = b.id;
@@ -62,7 +80,7 @@ export async function POST(request: NextRequest) {
     if (b.confirmed !== true || !isUuid(b.requestId) || !validAmount(b.amount, 1000, 99999999) ||
         !/^[A-Z0-9]{5,31}$/.test(reference)) return fail("Confirma en Nequi la referencia bancaria y el valor recibido.");
     details = { requestId: b.requestId, amount: b.amount, confirmed: true, hash: sha("NEQUI:" + reference) };
-  } else if (action !== "revocar" && action !== "descartar" && action !== "acreditar") {
+  } else if (action !== "revocar" && action !== "acreditar") {
     return fail("Acción inválida.");
   }
 

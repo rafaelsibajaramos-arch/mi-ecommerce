@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+
+export async function checkAuto({ service, scalar, call, send, lookup, state, admin, user, manage, uuid, balance }) {
+  const client = async () => {
+    const id = uuid();
+    await service.query("insert into profiles(id,role,balance) values($1,'user',0)", [id]);
+    return id;
+  };
+  const a = await client(),
+    b = await client(),
+    c = await client();
+  const ask = (person, amount, given = "Dana", family = "Navarro", attempt = uuid()) =>
+    scalar("select nq_solicitar($1,$2,$3,$4,$5)", [person, attempt, amount, given, family]);
+  const cash = (person) => scalar("select balance::int from profiles where id=$1", [person]);
+  const cancel = (type, id, status, actor = admin, reason = "Caso ficticio") =>
+    scalar("select nq_anular($1,$2,$3,$4,$5)", [actor, type, id, status, reason]);
+  const read = (person) => scalar("select nq_cliente($1)", [person]);
+  const board = (tab, amount = null, filter = null, page = 1, date = null) =>
+    scalar("select nq_tablero($1,null,$2,$3,$4::timestamptz,$4::timestamptz+interval '24 hours',$5)", [
+      tab,
+      amount,
+      filter,
+      date,
+      page,
+    ]);
+  const expire = (id) =>
+    service.query("update nequi_solicitudes set creado=now()-interval '5 minutes' where id=$1", [id]);
+  const old = send(12001);
+  await call("notificaciones", old);
+  const before = await ask(c, 12002);
+  await manage("configurar", null, { minutes: 5, destination: "3000000000" });
+  await service.query("update nequi_config set automatico_desde=clock_timestamp()");
+  await new Promise((ok) => setTimeout(ok, 30));
+  await ask(c, 12001);
+  await call("notificaciones", send(12002));
+  assert.equal(await cash(c), 0);
+  assert.ok(before);
+  assert.equal(
+    await scalar("select has_function_privilege('authenticated','nq_anular(uuid,text,uuid,text,text)','EXECUTE')"),
+    false,
+  );
+  assert.equal(await scalar("select has_table_privilege('anon','nequi_estado_solicitudes','SELECT')"), false);
+  assert.equal(await scalar("select nq_dos_palabras('DANA Gábriela Navarro','Gabriela','Navarro')"), true);
+  assert.equal(await scalar("select nq_dos_palabras('DANA Gábriela Navarro','Dana','Navarro')"), true);
+  for (const [n, s] of [
+    ["Dana", "Pérez"],
+    ["Dan", "Navarro"],
+    ["Gabriela", "Gabriela"],
+    ["De", "Navarro"],
+  ])
+    assert.equal(await scalar("select nq_dos_palabras('Dana Gabriela de Navarro',$1,$2)", [n, s]), false);
+
+  const ev = send(5000);
+  const once = uuid();
+  await call("notificaciones", ev);
+  assert.equal((await board("disponibles", 5000)).total, 1);
+  const ids = await Promise.all([ask(a, 5000, "Dana", "Navarro", once), ask(a, 5000, "Dana", "Navarro", once)]);
+  assert.equal(ids[0], ids[1]);
+  assert.equal(await cash(a), 5000);
+  assert.equal((await read(a)).items[0].estado, "ACREDITADO");
+  assert.equal((await lookup(ev)).recarga_id, ids[0]);
+  assert.equal((await board("matches", 5000)).items[0].automatico, true);
+  assert.equal((await board("disponibles", 5000)).total, 0);
+  assert.equal((await board("recargas", 5000)).acreditado, 5000);
+  await Promise.all([call("notificaciones", ev), call("notificaciones", ev)]);
+  assert.equal(await cash(a), 5000);
+  const other = send(5000);
+  await ask(b, 5000);
+  await call("notificaciones", other);
+  assert.equal(await state(other), "POSIBLE_DUPLICADO");
+  assert.equal(await cash(b), 0);
+  const r = await ask(a, 6100, "Gabriela");
+  const two = send(6100);
+  await Promise.all([call("notificaciones", two), call("notificaciones", two)]);
+  assert.equal((await lookup(two)).recarga_id, r);
+  assert.equal(await cash(a), 11100);
+  console.log(
+    "OK automático · dos nombres parciales válidos, ambos órdenes, reenvío concurrente, corte inicial y duplicados",
+  );
+
+  const timed = await ask(b, 7100);
+  await expire(timed);
+  assert.equal((await read(b)).items.find((x) => x.id === timed).estado, "VENCIDA");
+  assert.equal((await board("buscando", 7100)).total, 0);
+  assert.equal((await board("recargas", 7100, "VENCIDA")).total, 1);
+  const late = send(7100);
+  await call("notificaciones", late);
+  assert.equal(await state(late), "PENDIENTE");
+  assert.equal(await cash(b), 0);
+  const fresh = await ask(b, 7100, "Gabriela");
+  assert.equal((await lookup(late)).recarga_id, fresh);
+  assert.equal(await cash(b), 7100);
+  const both = send(8300);
+  await Promise.all([ask(a, 8300), ask(b, 8300, "Gabriela")]);
+  await call("notificaciones", both);
+  assert.equal(await state(both), "REVISION_MANUAL");
+  assert.equal((await board("revision", 8300)).items[0].candidatos.length, 2);
+  const mismatch = send(8330);
+  await ask(c, 8330, "Dana", "Soto");
+  await ask(c, 8331);
+  await call("notificaciones", mismatch);
+  assert.equal(await state(mismatch), "PENDIENTE");
+  assert.equal(await cash(c), 0);
+  console.log("OK 5 minutos · vencida fuera de búsqueda, reintento nuevo, homónimos y montos distintos");
+
+  const high = await client(),
+    large = send(15000);
+  await service.query("update profiles set balance=99999998 where id=$1", [high]);
+  await ask(high, 15000);
+  assert.equal(await call("notificaciones", large), "STORED");
+  assert.equal(await state(large), "REVISION_MANUAL");
+  assert.equal(await cash(high), 99999998);
+  const parallel = send(19400);
+  await Promise.all([ask(a, 19400), call("notificaciones", parallel)]);
+  assert.equal(await state(parallel), "ACREDITADO");
+  assert.equal(await cash(a), 30500);
+  const ambiguous = await client();
+  const one = send(4600),
+    another = send(4600, uuid(), "Dana Elena Navarro");
+  await call("notificaciones", one);
+  await call("notificaciones", another);
+  await ask(ambiguous, 4600);
+  assert.equal((await board("revision", 4600)).total, 2);
+  assert.equal(await cash(ambiguous), 0);
+  console.log("OK concurrencia de solicitud y aviso, dos pagos compatibles y límite contable sin perder el aviso");
+
+  const alert = await lookup(mismatch);
+  await assert.rejects(cancel("banco", alert.id, "PENDIENTE", user), /FORBIDDEN/);
+  await assert.rejects(cancel("banco", alert.id, "PENDIENTE", admin, "  "), /INVALID/);
+  await cancel("banco", alert.id, "PENDIENTE");
+  await ask(c, 8330);
+  assert.equal(await cash(c), 0);
+  assert.equal((await board("banco", 8330)).items[0].motivo, "Caso ficticio");
+  const pending = await ask(c, 8700);
+  await cancel("solicitud", pending, "PENDIENTE");
+  await call("notificaciones", send(8700));
+  assert.equal((await board("recargas", 8700)).items[0].estado, "DESCARTADO");
+  assert.equal(await cash(c), 0);
+  await assert.rejects(cancel("solicitud", r, "PENDIENTE"), /CONFLICT/);
+  await assert.rejects(cancel("banco", (await lookup(two)).id, "ACREDITADO"), /CONFLICT/);
+  const cancelTwo = () => cancel("solicitud", r, "ACREDITADO");
+  const outcomes = await Promise.allSettled([cancelTwo(), cancelTwo()]);
+  assert.equal(outcomes.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal(await cash(a), 24400);
+  assert.equal((await board("recargas", 6100)).items[0].revertida, true);
+  assert.equal((await board("banco", 6100)).items[0].solicitud, r);
+  assert.equal((await board("matches", 6100)).total, 0);
+  await service.query("update profiles set balance=100 where id=$1", [a]);
+  await assert.rejects(cancel("solicitud", ids[0], "ACREDITADO"), /INSUFFICIENT_BALANCE/);
+  assert.equal(await cash(a), 100);
+  assert.equal(await state(ev), "ACREDITADO");
+  assert.equal(await balance(), 50000);
+  assert.equal((await board("banco", null, null, 1, "2000-01-01T00:00:00-05:00")).total, 0);
+  const first = await board("recargas"),
+    next = await board("recargas", null, null, 2);
+  assert.ok(first.total > 15 && next.items.length > 0);
+  assert.equal(first.items.length, 15);
+  assert.equal(first.total, next.total);
+  assert.equal(
+    next.items.some((x) => first.items.some((y) => x.id === y.id)),
+    false,
+  );
+  console.log("OK panel · históricos, páginas, anulaciones con motivo, simultaneidad y límite del saldo");
+}
