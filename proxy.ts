@@ -3,7 +3,7 @@ import { createServerClient } from '@supabase/ssr';
 import { PUBLIC_BROWSING_UNAVAILABLE, publicBrowsingEnabled } from './lib/publicBrowsing';
 
 export async function proxy(request: NextRequest) {
-  if (['/', '/contact'].includes(request.nextUrl.pathname)) {
+  if (request.nextUrl.pathname === '/') {
     const enabled = await publicBrowsingEnabled().catch(() => null);
     if (enabled === null) {
       return new NextResponse(PUBLIC_BROWSING_UNAVAILABLE, {
@@ -22,5 +22,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/contact", "/admin/:path*", "/account/:path*"],
+  matcher: ["/", "/admin/:path*", "/account/:path*"],
 };

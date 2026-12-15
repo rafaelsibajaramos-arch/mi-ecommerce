@@ -49,7 +49,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [publicBrowsing, setPublicBrowsing] = useState(false);
-  const canBrowsePublicly = pathname === '/' || pathname === '/contact';
+  const canBrowsePublicly = pathname === '/';
   useEffect(() => {
     if (!canBrowsePublicly) return;
     let active = true;
