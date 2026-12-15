@@ -141,7 +141,7 @@ export default function NequiRequest() {
       <h2 className="text-xl font-bold">Datos del envío</h2>
       <label className="block text-sm">Nombre completo de quien transfirió
         <input className={field} name="sender" value={sender} onChange={e=>setSender(e.target.value)}
-          placeholder="Danna Gabriela Navarro" autoComplete="off" required maxLength={150} />
+          placeholder="Ej: Danna Gabriela Navarro" autoComplete="off" required maxLength={150} />
       </label>
       <label className="block text-sm">Monto exacto en pesos colombianos
         <input className={field} name="amount" inputMode="numeric" pattern="[1-9][0-9]{3,7}" maxLength={8}
