@@ -129,7 +129,7 @@ export async function checkRoutes({ service, admin, user }) {
     const [notice] = (await payments("disponibles")).items;
     const quick = {action:"anular",kind:"banco",id:notice.evento,expected:"PENDIENTE"};
     assert.equal((await manager(quick,"client")).status,403);
-    assert.equal((await manager({...quick,expected:"REVISION_MANUAL"})).status,400);
+    assert.equal((await manager({...quick,expected:"REVISION_MANUAL"})).status,409);
     assert.equal((await manager({...quick,id,expected:"PENDIENTE"})).status,409);
     assert.equal((await manager(quick)).result.reversed,false);
     assert.equal((await payments("disponibles")).total,0);
@@ -160,6 +160,11 @@ export async function checkRoutes({ service, admin, user }) {
     assert.equal((await manager(approval)).status,409);
     assert.equal((await manager({...approval,id:two.evento})).status,409);
     assert.equal((await sql("select balance::int as saldo from profiles where id=$1",[beneficiary]))[0].saldo,36600);
+    assert.equal((await manager({action:"anular",kind:"banco",id:two.evento,expected:"POSIBLE_DUPLICADO"})).status,200);
+    const search=await send(client,"recargas/nequi/solicitudes",JSON.stringify({
+      attempt:randomUUID(),given:"Maria",family:"Leon",amount:47111,
+    }),{authorization:"Bearer client"});
+    assert.equal((await manager({action:"anular",kind:"solicitud",id:search.result.id,expected:"PENDIENTE"})).status,200);
     console.log("OK rutas de aprobación · correo normalizado, permisos y referencia bancaria sin reutilización");
     assert.equal((await phone("revocar",{})).result.status,"REVOKED");
     assert.equal((await phone("notificaciones",event)).status,401);

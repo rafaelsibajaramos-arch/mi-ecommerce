@@ -8,6 +8,7 @@ import { MatchCountdown } from "@/components/nequi/MatchCountdown";
 
 type Data = {
   ahora: string;
+  cierre: string;
   settings: { destino: string | null; disponible: boolean; automatico: boolean; vigencia_minutos: number };
   items: { id: string; monto: number; estado: string; creado: string; vence: string; nombres: string; apellidos: string }[];
 };
@@ -60,6 +61,20 @@ export default function NequiRequest() {
     document.addEventListener("visibilitychange", sync);
     return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", sync); };
   }, [data, busy, refreshing, loadError, load, offset]);
+
+  useEffect(() => {
+    if (!data?.cierre) return;
+    const end = Date.parse(data.cierre) - offset;
+    const clear = () => {
+      if (Date.now() >= end) {
+        setData(current => current === data ? { ...current, items: [], cierre: "" } : current);
+        setMessage("");
+      }
+    };
+    const timer = window.setTimeout(clear, Math.max(0, end - Date.now() + 50));
+    document.addEventListener("visibilitychange", clear);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", clear); };
+  }, [data, offset]);
 
   function restart(item: Data["items"][number]) {
     attempt.current = null;
@@ -125,7 +140,7 @@ export default function NequiRequest() {
             {copied ? <Check size={16}/> : <Copy size={16}/>} {copied ? "Copiado" : "Copiar"}
           </button>
         </div>
-        <p className="mt-4 text-sm leading-6 text-white/80">Tras enviar, tienes <strong>{data?.settings.vigencia_minutos} minutos</strong> para registrar el pago. {data?.settings.automatico ? <>Si en los siguientes <strong>10 minutos</strong> solo un pago coincide en nombre, apellido y monto exacto, el saldo se acredita automáticamente.</> : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
+        <p className="mt-4 text-sm leading-6 text-white/80">Después de enviar el dinero, solicita el saldo con el nombre del titular de la cuenta Nequi de origen y el monto exacto. {data?.settings.automatico ? "Si hay una coincidencia única, el saldo se acredita al instante." : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
       </> : <p className="mt-3 text-sm leading-6 text-amber-200" role="status">
         {loadError ? "No pudimos consultar el servicio. Actualiza antes de enviar dinero." :
           data ? "Las nuevas recargas están en pausa. Espera a que aparezca el número de destino antes de transferir." :
@@ -136,7 +151,7 @@ export default function NequiRequest() {
       <h2 className="text-xl font-bold">Datos del envío</h2>
       <label className="block text-sm">Nombre completo de quien transfirió
         <input className={field} name="sender" value={sender} onChange={e=>setSender(e.target.value)}
-          placeholder="Dana Gabriela Navarro" autoComplete="off" required maxLength={150} />
+          placeholder="Danna Gabriela Navarro" autoComplete="off" required maxLength={150} />
       </label>
       <label className="block text-sm">Monto exacto en pesos colombianos
         <input className={field} name="amount" inputMode="numeric" pattern="[1-9][0-9]{3,7}" maxLength={8}
@@ -170,7 +185,7 @@ export default function NequiRequest() {
         </span>
       </div>
       {r.estado==="VENCIDA" && <div className="space-y-2 border-t border-white/10 pt-3">
-        <p className="text-white/75">Pasaron los diez minutos sin encontrar el pago. Crea otra solicitud. Si ya pagaste, no repitas la transferencia.</p>
+        <p className="text-white/75">Pasaron los cinco minutos sin encontrar el pago. Crea otra solicitud. Si ya pagaste, no repitas la transferencia.</p>
         {destination && <button type="button" className="mr-4 rounded-xl border border-white/20 px-3 py-2 font-semibold hover:bg-white/10"
           disabled={busy || refreshing} onClick={()=>restart(r)}>Nueva solicitud</button>}
       </div>}

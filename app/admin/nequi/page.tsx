@@ -48,7 +48,7 @@ const sections = {
     title: "Solicitudes buscando match",
     icon: Clock3,
     color: "bg-indigo-50 text-indigo-700",
-    help: "Cada solicitud busca un pago durante 10 minutos. Al vencer, queda en el historial de recargas.",
+    help: "Cada solicitud busca un pago durante 5 minutos. Al vencer, queda en el historial de recargas.",
   },
   revision: {
     label: "Por revisar",
@@ -398,7 +398,7 @@ export default function MonitorPage() {
         action === "aprobar"
           ? "Recarga aprobada y saldo acreditado."
           : action === "anular" && !cancelling
-            ? "Pago retirado de Disponibles. Quedó anulado en el historial del banco."
+            ? "Anulación registrada sin modificar el saldo."
             : action === "anular"
               ? result.reversed
                 ? "Recarga anulada y saldo descontado."
@@ -453,7 +453,7 @@ export default function MonitorPage() {
           </div>
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">Recargas Nequi</h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Monto exacto · Dos palabras del titular · 10 minutos de búsqueda
+            Monto exacto · Dos palabras del titular · 5 minutos de búsqueda
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -630,12 +630,12 @@ export default function MonitorPage() {
                   void execute(
                     "configurar",
                     { destination: b.destination, minutes: Number(b.minutes) },
-                    "¿Actualizar el destino y el margen para avisos previos? La búsqueda seguirá durando diez minutos.",
+                    "¿Actualizar el destino y el margen para avisos previos? La búsqueda seguirá durando cinco minutos.",
                   );
                 }}
               >
                 <label className="grid gap-1 text-xs">
-                  Antigüedad máxima del aviso previo (minutos)
+                  Margen para avisos retrasados (minutos)
                   <input
                     type="number"
                     min="1"
@@ -885,7 +885,9 @@ export default function MonitorPage() {
                       type="button"
                       disabled={busy || loading}
                       onClick={() => {
-                        if (available) void execute("anular", { id: row.evento, kind: "banco", expected: "PENDIENTE" });
+                        if (available || review || waiting) void execute("anular", {
+                      id: row.solicitud || row.evento, kind: row.solicitud ? "solicitud" : "banco", expected: row.estado,
+                    });
                         else setCancelling(row);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-rose-100 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
