@@ -24,7 +24,7 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
       page,
     ]);
   const expire = (id) =>
-    service.query("update nequi_solicitudes set creado=now()-interval '5 minutes' where id=$1", [id]);
+    service.query("update nequi_solicitudes set creado=now()-interval '10 minutes' where id=$1", [id]);
   const old = send(12001);
   await call("notificaciones", old);
   const before = await ask(c, 12002);
@@ -78,6 +78,18 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
     "OK automático · dos nombres parciales válidos, ambos órdenes, reenvío concurrente, corte inicial y duplicados",
   );
 
+  const ninth = await client();
+  const almost = await ask(ninth, 7101);
+  await service.query("update nequi_config set automatico_desde=now()-interval '11 minutes'");
+  await service.query("update nequi_solicitudes set creado=now()-interval '9 minutes 50 seconds' where id=$1", [
+    almost,
+  ]);
+  const nearEnd = await board("buscando", 7101);
+  assert.equal(nearEnd.total, 1);
+  assert.equal(Date.parse(nearEnd.items[0].vence) - Date.parse(nearEnd.items[0].creado), 600000);
+  await call("notificaciones", send(7101));
+  assert.equal(await cash(ninth), 7101);
+  assert.equal((await board("buscando", 7101)).total, 0);
   const timed = await ask(b, 7100);
   await expire(timed);
   assert.equal((await read(b)).items.find((x) => x.id === timed).estado, "VENCIDA");
@@ -101,7 +113,7 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
   await call("notificaciones", mismatch);
   assert.equal(await state(mismatch), "PENDIENTE");
   assert.equal(await cash(c), 0);
-  console.log("OK 5 minutos · vencida fuera de búsqueda, reintento nuevo, homónimos y montos distintos");
+  console.log("OK 10 minutos · vencida fuera de búsqueda, reintento nuevo, homónimos y montos distintos");
 
   const high = await client(),
     large = send(15000);
@@ -151,6 +163,64 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
   assert.equal(await state(ev), "ACREDITADO");
   assert.equal(await balance(), 50000);
   assert.equal((await board("banco", null, null, 1, "2000-01-01T00:00:00-05:00")).total, 0);
+  const review = await client(),
+    blocked = await client();
+  await service.query("update profiles set email='prueba@example.test' where id=$1", [review]);
+  await service.query("update profiles set email='bloqueada@example.test',deleted_at=now() where id=$1", [blocked]);
+  await service.query("update profiles set email='otra@example.test' where id=$1", [b]);
+  const approve = (notice, data = {}, actor = admin) =>
+    scalar("select nq_aprobar($1,$2,$3)", [
+      actor,
+      notice.id,
+      {
+        expected: notice.estado,
+        amount: notice.monto,
+        email: "PRUEBA@example.test",
+        confirmed: true,
+        withoutRequest: true,
+        ...data,
+      },
+    ]);
+  assert.equal(
+    await scalar("select has_function_privilege('authenticated','nq_aprobar(uuid,uuid,jsonb)','EXECUTE')"),
+    false,
+  );
+  const tied = await lookup(both);
+  await assert.rejects(approve(tied), /EMAIL_MISMATCH/);
+  await approve(tied, { email: "otra@example.test", withoutRequest: false });
+  assert.equal(await cash(b), 15400);
+  const waiting = await ask(review, 9170);
+  const secondUser = await ask(c, 9170);
+  const manualEvent = send(9170);
+  await call("notificaciones", manualEvent);
+  const notice = await lookup(manualEvent);
+  assert.equal(notice.estado, "REVISION_MANUAL");
+  await expire(waiting);
+  await expire(secondUser);
+  await assert.rejects(approve(notice, { withoutRequest: false }), /CONFLICT/);
+  await assert.rejects(approve(notice, {}, user), /FORBIDDEN/);
+  await assert.rejects(approve(notice, { email: "nadie@example.test" }), /EMAIL_UNKNOWN/);
+  await assert.rejects(approve(notice, { email: "bloqueada@example.test" }), /EMAIL_UNKNOWN/);
+  await assert.rejects(approve(notice, { confirmed: false }), /UNVERIFIED/);
+  await assert.rejects(approve(notice, { amount: 9120 }), /UNVERIFIED/);
+  assert.equal(await cash(review), 0);
+  const race = await Promise.allSettled([approve(notice), approve(notice)]);
+  assert.equal(race.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal(await cash(review), 9170);
+  assert.equal((await board("recargas", 9170, "VENCIDA")).total, 2);
+  const manual = (await board("recargas", 9170, "ACREDITADO")).items[0];
+  assert.equal(manual.titular, manualEvent.sender_name);
+  assert.equal(manual.cliente, "prueba@example.test");
+  assert.equal(manual.automatico, false);
+  assert.equal((await board("revision", 9170)).total, 0);
+  assert.equal((await board("buscando", 9170)).total, 0);
+  assert.equal((await cancel("solicitud", manual.id, "ACREDITADO")).reversed, true);
+  assert.equal(await cash(review), 0);
+  const repeated = await lookup(other);
+  await assert.rejects(approve(repeated, { email: "otra@example.test" }), /UNVERIFIED/);
+  assert.equal(await cash(b), 15400);
+  console.log("OK aprobación por correo · rol, destinatario, abono único, historial, referencia y reversa");
+
   const first = await board("recargas"),
     next = await board("recargas", null, null, 2);
   assert.ok(first.total > 15 && next.items.length > 0);

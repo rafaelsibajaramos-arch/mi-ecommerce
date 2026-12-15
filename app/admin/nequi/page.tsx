@@ -23,11 +23,11 @@ import { MatchCountdown } from "@/components/nequi/MatchCountdown";
 
 const sections = {
   recargas: {
-    label: "Recargas de hoy",
-    title: "Solicitudes de clientes",
+    label: "Historial de recargas",
+    title: "Historial de recargas",
     icon: CalendarDays,
     color: "bg-blue-50 text-blue-700",
-    help: "Aquí ves lo que solicitaron los clientes, incluso si el pago aún no llegó o la solicitud ya venció.",
+    help: "Todas las solicitudes, incluidas las acreditadas, anuladas y vencidas.",
   },
   matches: {
     label: "Con match",
@@ -41,28 +41,28 @@ const sections = {
     title: "Pagos del banco disponibles",
     icon: ArrowDownLeft,
     color: "bg-cyan-50 text-cyan-700",
-    help: "Pagos sin asignar. Al pulsar Anular se retiran de inmediato y quedan en el historial del banco.",
+    help: "Transferencias sin usar de todas las fechas. Al anular una, se retira de esta lista.",
   },
   buscando: {
     label: "Buscando",
     title: "Solicitudes buscando match",
     icon: Clock3,
     color: "bg-indigo-50 text-indigo-700",
-    help: "Solicitudes activas que esperan un pago compatible. La búsqueda dura hasta cinco minutos.",
+    help: "Cada solicitud busca un pago durante 10 minutos. Al vencer, queda en el historial de recargas.",
   },
   revision: {
     label: "Por revisar",
     title: "Casos por revisar",
     icon: CircleAlert,
     color: "bg-amber-50 text-amber-700",
-    help: "Pagos que necesitan una comprobación, por ejemplo, si dos clientes coinciden con el mismo envío o el aviso parece repetido.",
+    help: "Para aprobar un pago, comprueba el ingreso en Nequi e indica el correo del cliente.",
   },
   banco: {
     label: "Banco de hoy",
-    title: "Historial del banco",
+    title: "Transferencias del banco",
     icon: Landmark,
     color: "bg-violet-50 text-violet-700",
-    help: "Aquí ves todos los avisos que llegaron de Nequi en la fecha elegida, incluso los que no tienen solicitud.",
+    help: "",
   },
 };
 type Section = keyof typeof sections;
@@ -129,7 +129,7 @@ const date = (s: string | null) =>
   s ? new Date(s).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "Sin contacto";
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "Operación no confirmada.");
 const filters = { date: "", name: "", amount: null as number | null, state: "" };
-const daily = (tab: Section) => tab === "recargas" || tab === "banco";
+const daily = (tab: Section) => tab === "banco";
 const bogotaDay = (value: string) =>
   new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Bogota" }).format(new Date(value));
 const stateOptions: Record<Section, string[]> = {
@@ -137,7 +137,7 @@ const stateOptions: Record<Section, string[]> = {
   buscando: ["PENDIENTE"],
   disponibles: ["PENDIENTE"],
   matches: ["ACREDITADO", "COINCIDENCIA_ENCONTRADA", "VERIFICADO"],
-  revision: ["REVISION_MANUAL", "POSIBLE_DUPLICADO"],
+  revision: ["REVISION_MANUAL", "POSIBLE_DUPLICADO", "COINCIDENCIA_ENCONTRADA", "VERIFICADO"],
   banco: Object.keys(labels).filter((k) => k !== "VENCIDA"),
 };
 
@@ -160,7 +160,7 @@ function form(e: FormEvent<HTMLFormElement>) {
   return Object.fromEntries(new FormData(e.currentTarget).entries());
 }
 
-function ReviewPayment({
+function ApprovePayment({
   row,
   busy,
   execute,
@@ -168,148 +168,149 @@ function ReviewPayment({
 }: {
   row: Entry;
   busy: boolean;
-  execute: (action: string, body: object, question?: string) => Promise<void>;
+  execute: (action: string, body: object) => Promise<void>;
   close: () => void;
 }) {
-  const locked = row.estado === "VERIFICADO";
+  const duplicate = row.estado === "POSIBLE_DUPLICADO";
   return (
-    <div className="space-y-4 break-words text-sm">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="review-title" className="text-xl font-bold">
-          Revisar pago
-        </h2>
-        <button className={secondary} disabled={busy} onClick={close}>
-          Cerrar
-        </button>
+    <form
+      className="space-y-4 text-sm"
+      onSubmit={(event) => {
+        const b = form(event);
+        void execute("aprobar", {
+          id: row.evento,
+          expected: row.estado,
+          amount: row.monto,
+          email: String(b.email).trim(),
+          withoutRequest: row.candidatos.length === 0,
+          confirmed: b.confirmed === "on",
+          ...(duplicate ? { reference: b.reference } : {}),
+        });
+      }}
+    >
+      <h2 id="review-title" className="text-xl font-bold">
+        Aprobar recarga
+      </h2>
+      <div className="rounded-2xl bg-slate-50 p-4">
+        <p className="break-words font-semibold">{row.nombre_emisor}</p>
+        <p className="mt-1 text-xl font-bold tabular-nums">{format(row.monto)}</p>
+        <p className="mt-1 text-xs text-slate-500">{date(row.fecha_deteccion)}</p>
       </div>
-      <p className="font-bold">
-        {row.nombre_emisor} · {format(row.monto)}
+      <label className="grid gap-1.5 font-semibold">
+        Correo del cliente
+        <input
+          required
+          autoFocus
+          name="email"
+          type="email"
+          autoComplete="off"
+          maxLength={254}
+          className={field + " w-full font-normal"}
+          placeholder="cliente@ejemplo.com"
+        />
+      </label>
+      <p className="text-xs leading-5 text-slate-600">
+        {row.candidatos.length === 0
+          ? "Sin solicitud vigente. El saldo se abonará a la cuenta del correo que escribas."
+          : "El correo debe pertenecer a un cliente con una solicitud compatible."}
       </p>
-      {row.estado === "POSIBLE_DUPLICADO" ? (
-        <p>Hay otro aviso cercano con el mismo nombre e importe. Comprueba si hubo dos ingresos distintos en Nequi.</p>
-      ) : row.candidatos.length > 1 ? (
-        <p>Varias solicitudes coinciden. Verifica a quién pertenece el pago antes de elegir una.</p>
-      ) : !row.candidatos.length ? (
-        <p>Este aviso no tiene una solicitud vigente compatible. No se ha acreditado saldo.</p>
-      ) : null}
-      {!locked && (
-        <form
-          className="grid gap-2 sm:grid-cols-2"
-          onSubmit={(e) => {
-            const b = form(e);
-            void execute("clasificar", { id: row.evento, ...b });
-          }}
-        >
-          <p className="sm:col-span-2">
-            Confirma los nombres y apellidos del emisor con información fiable. Si hay dudas, deja el caso en revisión.
+      {duplicate && (
+        <div className="space-y-2 rounded-xl bg-amber-50 p-3">
+          <p className="text-amber-900">
+            Posible duplicado. Comprueba en Nequi que sea otro ingreso antes de aprobarlo.
           </p>
-          <input
-            name="given"
-            required
-            placeholder="Nombres confirmados"
-            aria-label="Nombres confirmados"
-            defaultValue={row.nombres || ""}
-            className={field}
-          />
-          <input
-            name="family"
-            required
-            placeholder="Apellidos confirmados"
-            aria-label="Apellidos confirmados"
-            defaultValue={row.apellidos || ""}
-            className={field}
-          />
-          <button disabled={busy} className={secondary}>
-            Comprobar coincidencias
-          </button>
-        </form>
+          <label className="grid gap-1 font-semibold">
+            Referencia del movimiento
+            <input
+              name="reference"
+              required
+              autoComplete="off"
+              className={field + " w-full font-normal"}
+              placeholder="Referencia en Nequi"
+            />
+          </label>
+        </div>
       )}
-      {row.candidatos.length > 0 && (
-        <form
-          className="grid gap-3 rounded-xl bg-slate-50 p-4"
-          key={row.estado + row.candidatos.map((c) => c.id).join("")}
-          onSubmit={(e) => {
-            const b = form(e);
-            void execute(
-              "verificar",
-              {
-                id: row.evento,
-                amount: Number(b.amount),
-                requestId: b.requestId,
-                reference: b.reference,
-                confirmed: b.checked === "on",
-              },
-              "¿Confirmas el movimiento en tu cuenta Nequi y el cliente elegido? Esta acción reserva la referencia.",
-            );
-          }}
-        >
-          <strong>{locked ? "Solicitud vinculada" : "Solicitudes por revisar"}</strong>
-          {row.candidatos.map((s) => (
-            <label key={s.id} className="flex items-start gap-2">
-              {!locked && <input required name="requestId" type="radio" value={s.id} />}
-              <span>
-                {s.nombres} {s.apellidos} · {s.cliente} · {date(s.fecha)} · {s.id.slice(0, 8)}
-              </span>
-            </label>
-          ))}
-          {!locked && row.nombres && (
-            <>
-              <p>
-                Comprueba en Nequi que el ingreso es directo, pertenece a este cliente y no se acreditó antes por otro
-                canal.
-              </p>
-              <input
-                name="reference"
-                required
-                autoComplete="off"
-                placeholder="Referencia real del banco"
-                aria-label="Referencia del banco"
-                className={field}
-              />
-              <input
-                name="amount"
-                inputMode="numeric"
-                pattern="[1-9][0-9]{3,7}"
-                maxLength={8}
-                required
-                placeholder="Monto que muestra el banco"
-                aria-label="Monto del banco"
-                className={field}
-              />
-              <label>
-                <input required name="checked" type="checkbox" /> Comprobé el ingreso en mi cuenta Nequi y la
-                titularidad del envío.
-              </label>
-              <button className={button} disabled={busy}>
-                Registrar verificación bancaria
-              </button>
-            </>
-          )}
-        </form>
-      )}
-      {row.estado === "VERIFICADO" && (
+      <label className="flex items-start gap-2 text-slate-700">
+        <input className="mt-1" required name="confirmed" type="checkbox" />
+        Comprobé el ingreso en Nequi, el correo del cliente y que este pago no se haya acreditado antes.
+      </label>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={secondary} disabled={busy} onClick={close}>
+          Volver
+        </button>
         <button
           disabled={busy}
-          className={button}
-          onClick={() =>
-            execute(
-              "acreditar",
-              { id: row.evento },
-              "¿Acreditar " + format(row.monto) + " al cliente " + row.candidatos[0]?.cliente + "?",
-            )
-          }
+          className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
         >
-          Acreditar {format(row.monto)}
+          {busy ? "Aprobando…" : "Aprobar " + format(row.monto)}
         </button>
-      )}
-    </div>
+      </div>
+    </form>
+  );
+}
+
+function BankRows({ items }: { items: Entry[] }) {
+  return (
+    <table className="w-full table-fixed text-left text-sm" aria-label="Transferencias del banco">
+      <colgroup>
+        <col />
+        <col className="w-[27%] sm:w-[24%]" />
+        <col className="w-[32%] sm:w-[25%]" />
+      </colgroup>
+      <thead className="border-y border-slate-100 bg-slate-50 text-xs text-slate-500">
+        <tr>
+          <th scope="col" className="py-3 pl-4 font-semibold sm:pl-6">
+            Nombre
+          </th>
+          <th scope="col" className="py-3 text-right font-semibold">
+            Monto
+          </th>
+          <th scope="col" className="py-3 pr-4 text-right font-semibold sm:pr-6">
+            Estado
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {items.map((row) => {
+          const label =
+            row.estado === "ACREDITADO"
+              ? "Aprobada"
+              : row.estado === "DESCARTADO"
+                ? "Anulada"
+                : row.estado === "PENDIENTE"
+                  ? "Disponible"
+                  : "En revisión";
+          return (
+            <tr key={row.id} className="hover:bg-slate-50/60">
+              <td className="break-words py-4 pl-4 pr-2 text-xs font-semibold leading-5 sm:pl-6 sm:text-sm">
+                {row.nombre_emisor}
+              </td>
+              <td className="break-words py-4 text-right text-xs font-bold tabular-nums sm:text-sm">
+                {format(row.monto)}
+              </td>
+              <td className="py-4 pl-1 pr-4 text-right sm:pr-6">
+                <span
+                  className={
+                    "inline-block rounded-full px-2 py-1 text-[11px] font-semibold sm:min-w-24 sm:px-3 sm:py-1.5 sm:text-center sm:text-xs " +
+                    statusStyle(label === "En revisión" ? "REVISION_MANUAL" : row.estado)
+                  }
+                >
+                  {label}
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
 export default function MonitorPage() {
   const [section, setSection] = useState<Section>("recargas");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [filter, setFilter] = useState({ ...filters, date: "hoy" });
+  const [filter, setFilter] = useState(filters);
   const [formKey, setFormKey] = useState(0);
   const [cancelling, setCancelling] = useState<Entry | null>(null);
   const modal = useRef<HTMLDialogElement>(null);
@@ -394,17 +395,15 @@ export default function MonitorPage() {
       if (modal.current?.open) modal.current.close();
       setLoading(true);
       setMessage(
-        action === "anular" && !cancelling
-          ? "Pago retirado de Disponibles. Quedó anulado en el historial del banco."
-          : action === "anular"
-            ? result.reversed
-              ? "Recarga anulada y saldo descontado."
-              : "Anulación registrada. El saldo sigue igual."
-            : action === "verificar"
-              ? "Movimiento verificado. Aún falta acreditar."
-              : action === "acreditar"
-                ? "Saldo acreditado y registrado en la billetera."
-                : "Cambios guardados.",
+        action === "aprobar"
+          ? "Recarga aprobada y saldo acreditado."
+          : action === "anular" && !cancelling
+            ? "Pago retirado de Disponibles. Quedó anulado en el historial del banco."
+            : action === "anular"
+              ? result.reversed
+                ? "Recarga anulada y saldo descontado."
+                : "Anulación registrada. El saldo sigue igual."
+              : "Cambios guardados.",
       );
       refresh();
     } catch (err) {
@@ -417,7 +416,7 @@ export default function MonitorPage() {
 
   function navigate(tab: Section, values = { ...filters, date: daily(tab) ? "hoy" : "" }, index = 1) {
     setSection(tab);
-    setFilter(values);
+    setFilter(daily(tab) && !values.date ? { ...values, date: "hoy" } : values);
     setPage(index);
     setError("");
     setMessage("");
@@ -454,7 +453,7 @@ export default function MonitorPage() {
           </div>
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">Recargas Nequi</h1>
           <p className="mt-1.5 text-sm text-slate-500">
-            Monto exacto · Dos palabras del titular · 5 minutos de búsqueda
+            Monto exacto · Dos palabras del titular · 10 minutos de búsqueda
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -631,7 +630,7 @@ export default function MonitorPage() {
                   void execute(
                     "configurar",
                     { destination: b.destination, minutes: Number(b.minutes) },
-                    "¿Actualizar el destino y el margen para avisos previos? La búsqueda seguirá durando cinco minutos.",
+                    "¿Actualizar el destino y el margen para avisos previos? La búsqueda seguirá durando diez minutos.",
                   );
                 }}
               >
@@ -708,9 +707,9 @@ export default function MonitorPage() {
                 {selectedDate}
               </span>
             </div>
-            <p className="mt-1 text-sm text-slate-500">{active.help}</p>
+            {active.help && <p className="mt-1 text-sm text-slate-500">{active.help}</p>}
           </div>
-          {report && (
+          {report && section !== "banco" && (
             <div className="sm:text-right">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 {requestList && section === "buscando"
@@ -760,7 +759,7 @@ export default function MonitorPage() {
             defaultValue={filter.amount ?? ""}
             className={field + " w-full sm:w-32"}
           />
-          {stateOptions[section].length > 1 && (
+          {section !== "banco" && stateOptions[section].length > 1 && (
             <select name="state" aria-label="Estado" defaultValue={filter.state} className={field + " max-w-full"}>
               <option value="">Estado (todos)</option>
               {stateOptions[section].map((k) => (
@@ -775,7 +774,9 @@ export default function MonitorPage() {
             name="date"
             aria-label="Fecha en Colombia"
             defaultValue={dateValue}
-            className={field + " max-w-full " + (stateOptions[section].length === 1 ? "col-span-2" : "")}
+            className={
+              field + " max-w-full " + (section === "banco" || stateOptions[section].length === 1 ? "col-span-2" : "")
+            }
           />
           <div className="col-span-2 flex flex-wrap gap-2">
             <button className={button}>Filtrar</button>
@@ -787,107 +788,115 @@ export default function MonitorPage() {
             </button>
           </div>
         </form>
-        <div className="flex flex-wrap justify-between gap-1 border-y border-slate-100 bg-slate-50 px-5 py-3 text-xs font-semibold text-slate-500 sm:px-6">
-          <span>
-            {report
-              ? report.total + " " + (requestList ? "solicitudes" : "movimientos")
-              : loading
-                ? "Cargando…"
-                : "Sin datos"}
-          </span>
-          <span>
-            Hora de Colombia
-            {report &&
-              " · " +
-                new Date(report.ahora).toLocaleTimeString("es-CO", {
-                  timeZone: "America/Bogota",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
-          </span>
-        </div>
+        {section !== "banco" && (
+          <div className="flex flex-wrap justify-between gap-1 border-y border-slate-100 bg-slate-50 px-5 py-3 text-xs font-semibold text-slate-500 sm:px-6">
+            <span>
+              {report
+                ? report.total + " " + (requestList ? "solicitudes" : "movimientos")
+                : loading
+                  ? "Cargando…"
+                  : "Sin datos"}
+            </span>
+            <span>
+              Hora de Colombia
+              {report &&
+                " · " +
+                  new Date(report.ahora).toLocaleTimeString("es-CO", {
+                    timeZone: "America/Bogota",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+            </span>
+          </div>
+        )}
         {report?.items.length === 0 && (
           <div className="grid justify-items-center gap-2 px-5 py-12 text-center">
             <Inbox size={32} className="text-slate-400" />
             <p className="font-semibold">Sin resultados en esta vista</p>
             <button className="text-sm font-semibold text-blue-700" onClick={() => navigate(section, filters)}>
-              Ver todas las fechas
+              {section === "banco" ? "Ver transferencias de hoy" : "Ver todas las fechas"}
             </button>
           </div>
         )}
-        {report?.items.map((row) => {
-          const waiting = row.estado === "PENDIENTE" && row.solicitud;
-          const available = row.estado === "PENDIENTE" && row.evento && !row.solicitud;
-          const canVoid = !["DESCARTADO", "VENCIDA"].includes(row.estado);
-          const oldNotice =
-            available &&
-            (Date.parse(row.fecha_deteccion) < checkedAt - report.settings.vigencia_minutos * 60000 ||
-              Date.parse(row.fecha_deteccion) < Date.parse(report.settings.automatico_desde || ""));
-          const needsReview =
-            row.evento &&
-            ["REVISION_MANUAL", "POSIBLE_DUPLICADO", "COINCIDENCIA_ENCONTRADA", "VERIFICADO"].includes(row.estado);
-          return (
-            <article
-              key={row.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-b border-slate-100 px-5 py-4 last:border-0 sm:px-6 md:grid-cols-[minmax(0,1fr)_auto_auto_auto] md:gap-x-5"
-            >
-              <div className="min-w-0">
-                <span className="block break-words text-sm font-bold">
-                  {requestList ? row.titular : row.nombre_emisor}
-                </span>
-                {row.cliente && <span className="mt-0.5 block break-all text-xs text-slate-600">{row.cliente}</span>}
-                <span className="mt-1 block text-xs text-slate-500">
-                  {date(row.fecha)} · {row.id.slice(0, 8)}
-                </span>
-              </div>
-              <div className="text-right">
-                <strong className="block text-base font-extrabold tabular-nums">{format(row.monto)}</strong>
-                {row.automatico && <span className="text-xs text-slate-500">Automática</span>}
-                {oldNotice && <span className="text-xs text-amber-800">Fuera de plazo</span>}
-                {waiting && (
-                  <span className="text-xs font-bold text-blue-700">
-                    <MatchCountdown deadline={row.vence} offset={offset} />
-                  </span>
-                )}
-              </div>
-              <span className={"w-fit rounded-full px-3 py-1.5 text-xs font-bold " + statusStyle(row.estado)}>
-                {row.estado === "ACREDITADO" && <Check className="mr-1 inline" size={13} />}
-                {status(row)}
-              </span>
-              <div className="flex flex-wrap justify-end gap-2 md:min-w-24">
-                {needsReview && (
-                  <button
-                    type="button"
-                    className="rounded-xl border border-blue-200 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50"
-                    disabled={busy || loading}
-                    onClick={() => {
-                      setError("");
-                      setReviewing(row);
-                    }}
-                  >
-                    Revisar
-                  </button>
+        {section === "banco" && report && report.items.length > 0 && <BankRows items={report.items} />}
+        {section !== "banco" &&
+          report?.items.map((row) => {
+            const waiting = row.estado === "PENDIENTE" && row.solicitud;
+            const available = section === "disponibles" && row.estado === "PENDIENTE" && row.evento && !row.solicitud;
+            const review = section === "revision";
+            const showStatus = section === "recargas" || section === "matches";
+            const canVoid = section !== "recargas" && !["DESCARTADO", "VENCIDA"].includes(row.estado);
+            return (
+              <article
+                key={row.id}
+                className={
+                  "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-slate-100 px-4 py-4 last:border-0 sm:px-6 md:gap-x-6 " +
+                  (section === "recargas"
+                    ? "md:grid-cols-[minmax(0,1fr)_22%_24%]"
+                    : section === "matches"
+                      ? "md:grid-cols-[minmax(0,1fr)_21%_22%_6rem]"
+                      : review
+                        ? "md:grid-cols-[minmax(0,1fr)_20%_13rem]"
+                        : "md:grid-cols-[minmax(0,1fr)_24%_7rem]")
+                }
+              >
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-semibold">{requestList ? row.titular : row.nombre_emisor}</p>
+                  {row.cliente && <p className="mt-0.5 break-all text-xs text-slate-600">{row.cliente}</p>}
+                  {section !== "buscando" && <p className="mt-1 text-xs text-slate-500">{date(row.fecha)}</p>}
+                </div>
+                <div className="text-right">
+                  <strong className="block text-sm font-bold tabular-nums sm:text-base">{format(row.monto)}</strong>
+                  {waiting && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-blue-700">
+                      <Clock3 size={12} />
+                      <MatchCountdown deadline={row.vence} offset={offset} />
+                    </span>
+                  )}
+                </div>
+                {showStatus && (
+                  <div className="md:text-right">
+                    <span
+                      className={
+                        "inline-block rounded-full px-3 py-1.5 text-xs font-semibold " + statusStyle(row.estado)
+                      }
+                    >
+                      {row.estado === "ACREDITADO" && <Check className="mr-1 inline" size={13} />}
+                      {status(row)}
+                    </span>
+                  </div>
                 )}
                 {canVoid && (
-                  <button
-                    type="button"
-                    disabled={busy || loading}
-                    onClick={() => {
-                      if (available) {
-                        void execute("anular", { id: row.evento, kind: "banco", expected: "PENDIENTE" });
-                      } else {
-                        setCancelling(row);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-100 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                  >
-                    <Ban size={14} /> Anular
-                  </button>
+                  <div className={"flex flex-wrap justify-end gap-2 " + (showStatus ? "" : "col-span-2 md:col-span-1")}>
+                    {review && (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                        disabled={busy || loading}
+                        onClick={() => {
+                          setError("");
+                          setReviewing(row);
+                        }}
+                      >
+                        <Check size={14} /> Aprobar
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy || loading}
+                      onClick={() => {
+                        if (available) void execute("anular", { id: row.evento, kind: "banco", expected: "PENDIENTE" });
+                        else setCancelling(row);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-100 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      <Ban size={14} /> Anular
+                    </button>
+                  </div>
                 )}
-              </div>
-            </article>
-          );
-        })}
+              </article>
+            );
+          })}
         {report && report.total > 15 && (
           <footer className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm">
             <button className={secondary} disabled={page === 1} onClick={() => navigate(section, filter, page - 1)}>
@@ -928,7 +937,7 @@ export default function MonitorPage() {
                 {error}
               </p>
             )}
-            <ReviewPayment row={reviewing} busy={busy} execute={execute} close={() => modal.current?.close()} />
+            <ApprovePayment row={reviewing} busy={busy} execute={execute} close={() => modal.current?.close()} />
           </>
         )}
         {cancelling && (

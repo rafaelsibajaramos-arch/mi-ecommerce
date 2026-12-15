@@ -13,7 +13,7 @@ export function MatchCountdown({ deadline, offset }: { deadline: string; offset:
     }, 1000);
     return () => window.clearInterval(timer);
   }, [end]);
-  const left = Math.min(300, Math.ceil((end - now) / 1000));
+  const left = Math.max(0, Math.ceil((end - now) / 1000));
   if (!(left > 0)) return <span>Plazo finalizado</span>;
   return (
     <span className="tabular-nums" role="timer">

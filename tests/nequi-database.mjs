@@ -53,6 +53,16 @@ try {
   await pool.query("begin;"+pauseSql+"commit;");
   const autoSql=readFileSync("supabase/migrations/20261215024033_nequi_match_automatico.sql","utf8");
   await pool.query("begin;"+autoSql+"commit;");
+  const existing=uuid();
+  await pool.query("insert into profiles(id,role,balance) values($1,'user',0)",[existing]);
+  await pool.query(`insert into nequi_solicitudes(intento,user_id,nombres,apellidos,monto,creado)
+    values(gen_random_uuid(),$1,'Caso','Anterior',2017,now()-interval '6 minutes'),
+      (gen_random_uuid(),$1,'Caso','Activo',2018,now()-interval '3 minutes')`,[existing]);
+  const panelSql=readFileSync("supabase/migrations/20261215032901_nequi_panel_diez_minutos.sql","utf8");
+  await pool.query("begin;"+panelSql+"commit;");
+  const previous=(await service.query("select estado, extract(epoch from vence-creado)::int plazo from nequi_estado_solicitudes where user_id=$1 order by monto",[existing])).rows;
+  assert.deepEqual(previous,[{estado:"VENCIDA",plazo:300},{estado:"PENDIENTE",plazo:600}]);
+  console.log("OK migración · amplía las activas y conserva las vencidas");
   // Con la automatización en pausa se mantiene la revisión de casos excepcionales.
   await service.query("update nequi_config set automatico_desde=null");
   await assert.rejects(service.query("insert into wallet_topups(provider,status) values ('BREB_LLAVES','PENDING')"),/BREB_PAUSED/);

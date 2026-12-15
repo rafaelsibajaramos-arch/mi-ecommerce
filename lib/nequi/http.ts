@@ -59,6 +59,8 @@ export function dbError(error: { code?: string; message?: string }) {
     CONFLICT: "El registro cambió o ya fue procesado. Actualiza el panel.",
     UNVERIFIED: "Falta comprobar el movimiento bancario y su monto exacto.",
     NO_MATCH: "El nombre, apellido, monto o momento de la solicitud no coincide.",
+    EMAIL_UNKNOWN: "No hay una única cuenta activa con ese correo. Compruébalo antes de aprobar.",
+    EMAIL_MISMATCH: "El correo no corresponde a las solicitudes compatibles con este pago.",
     INSUFFICIENT_BALANCE: "El cliente ya usó parte del saldo. La recarga sigue intacta porque la anulación dejaría saldo negativo.",
     RATE_LIMIT: "Demasiadas solicitudes. Intenta más tarde.",
   };

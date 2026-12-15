@@ -124,7 +124,7 @@ export default function NequiRequest() {
             {copied ? <Check size={16}/> : <Copy size={16}/>} {copied ? "Copiado" : "Copiar"}
           </button>
         </div>
-        <p className="mt-4 text-sm leading-6 text-white/80">Registra el envío en los {data?.settings.vigencia_minutos} minutos siguientes a la transferencia. Buscaremos el pago durante <strong>5 minutos</strong>. {data?.settings.automatico ? "Si hay una coincidencia única de nombre, apellido y monto exacto, el saldo se acredita automáticamente." : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
+        <p className="mt-4 text-sm leading-6 text-white/80">Buscaremos el pago durante <strong>10 minutos</strong> desde tu solicitud. Si ya transferiste, regístralo dentro de los {data?.settings.vigencia_minutos} minutos posteriores al envío. {data?.settings.automatico ? "Si hay una coincidencia única de nombre, apellido y monto exacto, el saldo se acredita automáticamente." : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
       </> : <p className="mt-3 text-sm leading-6 text-amber-200" role="status">
         {loadError ? "No pudimos consultar el servicio. Actualiza antes de enviar dinero." :
           data ? "Las nuevas recargas están en pausa. Espera a que aparezca el número de destino antes de transferir." :
@@ -175,7 +175,7 @@ export default function NequiRequest() {
         </span>
       </div>
       {r.estado==="VENCIDA" && <div className="space-y-2 border-t border-white/10 pt-3">
-        <p className="text-white/75">Pasaron los cinco minutos sin encontrar el pago. Crea otra solicitud. Si ya pagaste, no repitas la transferencia.</p>
+        <p className="text-white/75">Pasaron los diez minutos sin encontrar el pago. Crea otra solicitud. Si ya pagaste, no repitas la transferencia.</p>
         {destination && <button type="button" className="mr-4 rounded-xl border border-white/20 px-3 py-2 font-semibold hover:bg-white/10"
           disabled={busy || refreshing} onClick={()=>restart(r)}>Nueva solicitud</button>}
         <Link className="text-white underline" href="/contact">Contactar con soporte</Link>

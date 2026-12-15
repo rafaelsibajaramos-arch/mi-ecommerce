@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
     const section = b.section ?? "banco";
     if (typeof section !== "string" || !["recargas","buscando","matches","disponibles","revision","banco"].includes(section))
       return fail("Sección inválida.");
-    const date = b.date === "hoy"
+    const date = b.date === "hoy" || (section === "banco" && !b.date)
       ? new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Bogota" }).format(new Date())
       : typeof b.date === "string" ? b.date : "";
     const start = date ? Date.parse(date + "T00:00:00-05:00") : null;
@@ -43,6 +43,25 @@ export async function POST(request: NextRequest) {
     const { data, error } = await db.from("nequi_auditoria").select("accion,anterior,nuevo,fecha,admin_id")
       .eq("registro", b.id).eq("entidad", "evento").order("fecha", { ascending: false });
     return error ? dbError(error) : json({ history: data });
+  }
+
+  if (action === "aprobar") {
+    const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+    const reference = typeof b.reference === "string" ? b.reference.trim().toUpperCase().replace(/[ -]/g, "") : "";
+    if (!isUuid(b.id) || typeof b.expected !== "string" ||
+        !["REVISION_MANUAL","POSIBLE_DUPLICADO","COINCIDENCIA_ENCONTRADA","VERIFICADO"].includes(b.expected) ||
+        typeof b.withoutRequest !== "boolean" || !validAmount(b.amount, 1000, 99999999) || b.confirmed !== true)
+      return fail("Confirma que comprobaste el ingreso y el destinatario.");
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Ingresa el correo del cliente.");
+    if (b.expected === "POSIBLE_DUPLICADO" && !/^[A-Z0-9]{5,31}$/.test(reference))
+      return fail("Este aviso puede estar repetido. Indica la referencia del ingreso distinto que comprobaste en Nequi.");
+    const { data, error } = await db.rpc("nq_aprobar", {
+      p_admin: ctx.user.id, p_id: b.id, p_datos: {
+        email, amount:b.amount, expected:b.expected, confirmed:true, withoutRequest:b.withoutRequest,
+        ...(b.expected === "POSIBLE_DUPLICADO" ? {hash:sha("NEQUI:" + reference)} : {}),
+      },
+    });
+    return error ? dbError(error) : json(data);
   }
 
   if (action === "anular") {

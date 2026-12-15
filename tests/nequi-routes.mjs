@@ -28,7 +28,7 @@ export async function checkRoutes({ service, admin, user }) {
         "select codigo_hash,clave_publica,revocado from nequi_dispositivos where id=$1",[id("id")]);
       return Response.json(req.headers.get("accept")?.includes("object+json") ? rows[0] : rows);
     }
-    const rpc = path.pathname.match(/^\/rest\/v1\/rpc\/(nq_ingreso|nq_admin|nq_solicitar|nq_panel|nq_tablero|nq_anular|nq_cliente)$/)?.[1];
+    const rpc = path.pathname.match(/^\/rest\/v1\/rpc\/(nq_ingreso|nq_admin|nq_solicitar|nq_panel|nq_tablero|nq_anular|nq_aprobar|nq_cliente)$/)?.[1];
     if (rpc && req.method === "POST") {
       const b = await req.json();
       const fields = Object.keys(b);
@@ -140,6 +140,27 @@ export async function checkRoutes({ service, admin, user }) {
     assert.ok(history.items[0].motivo);
     assert.equal((await manager(quick)).status,409);
     console.log("OK anulación rápida · solo avisos disponibles, sin saldo, con historial y sin repetición");
+    // Avisos ambiguos sin solicitud. Solo un admin puede asignarlos por correo.
+    const beneficiary=randomUUID();
+    await service.query("insert into profiles(id,email,role,balance) values($1,'prueba-panel@example.test','user',0)",[beneficiary]);
+    for (const i of [1,2]) {
+      const transfer={...event,event_id:randomUUID(),amount:36600,sender_name:"Titular de Ejemplo"};
+      assert.equal((await phone("notificaciones",transfer)).status,200,"aviso "+i);
+    }
+    const inReview=await manager({action:"listar",section:"revision",date:"",name:"",amount:36600,page:1});
+    const [one,two]=inReview.result.items;
+    assert.equal(one.estado,"POSIBLE_DUPLICADO");
+    const approval={action:"aprobar",id:one.evento,amount:36600,email:"PRUEBA-PANEL@example.test",
+      confirmed:true,expected:one.estado,withoutRequest:true,reference:"TEST-123450"};
+    assert.equal((await manager(approval,"client")).status,403);
+    assert.equal((await manager({...approval,email:""})).status,400);
+    assert.equal((await manager({...approval,reference:""})).status,400);
+    assert.equal((await manager({...approval,email:"inexistente@example.test"})).status,409);
+    assert.equal((await manager(approval)).status,200);
+    assert.equal((await manager(approval)).status,409);
+    assert.equal((await manager({...approval,id:two.evento})).status,409);
+    assert.equal((await sql("select balance::int as saldo from profiles where id=$1",[beneficiary]))[0].saldo,36600);
+    console.log("OK rutas de aprobación · correo normalizado, permisos y referencia bancaria sin reutilización");
     assert.equal((await phone("revocar",{})).result.status,"REVOKED");
     assert.equal((await phone("notificaciones",event)).status,401);
     assert.deepEqual(unexpected,[]);
