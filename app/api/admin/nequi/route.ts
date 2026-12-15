@@ -46,7 +46,11 @@ export async function POST(request: NextRequest) {
   }
 
   if (action === "anular") {
-    const reason = typeof b.reason === "string" ? b.reason.trim() : "";
+    // El RPC vuelve a comprobar el estado bajo bloqueo. Solo se omite el
+    // motivo escrito cuando el aviso bancario sigue sin asignación.
+    const quickVoid = b.kind === "banco" && b.expected === "PENDIENTE";
+    const reason = (typeof b.reason === "string" ? b.reason.trim() : "") ||
+      (quickVoid ? "Pago disponible anulado desde el panel" : "");
     if (!isUuid(b.id) || (b.kind !== "banco" && b.kind !== "solicitud") ||
         typeof b.expected !== "string" || !states.includes(b.expected) || reason.length < 3 || reason.length > 200)
       return fail("Revisa la operación e indica un motivo de entre 3 y 200 caracteres.");

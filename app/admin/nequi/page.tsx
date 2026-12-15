@@ -9,7 +9,6 @@ import {
   Ban,
   CalendarDays,
   Check,
-  ChevronDown,
   CircleAlert,
   Clock3,
   Inbox,
@@ -25,45 +24,45 @@ import { MatchCountdown } from "@/components/nequi/MatchCountdown";
 const sections = {
   recargas: {
     label: "Recargas de hoy",
-    title: "Historial de recargas",
+    title: "Solicitudes de clientes",
     icon: CalendarDays,
     color: "bg-blue-50 text-blue-700",
-    help: "Todas las solicitudes de clientes según su fecha de creación.",
+    help: "Aquí ves lo que solicitaron los clientes, incluso si el pago aún no llegó o la solicitud ya venció.",
   },
   matches: {
     label: "Con match",
     title: "Recargas con match",
     icon: BadgeCheck,
     color: "bg-emerald-50 text-emerald-700",
-    help: "Cada envío asignado a un cliente, con su estado de acreditación.",
+    help: "Envíos vinculados a una solicitud y su estado de acreditación.",
   },
   disponibles: {
     label: "Disponibles",
     title: "Pagos del banco disponibles",
     icon: ArrowDownLeft,
     color: "bg-cyan-50 text-cyan-700",
-    help: "Avisos sin asignar. Los que estén fuera del plazo requieren revisión.",
+    help: "Pagos sin asignar. Al pulsar Anular se retiran de inmediato y quedan en el historial del banco.",
   },
   buscando: {
     label: "Buscando",
     title: "Solicitudes buscando match",
     icon: Clock3,
     color: "bg-indigo-50 text-indigo-700",
-    help: "Las solicitudes sin match vencen a los cinco minutos.",
+    help: "Solicitudes activas que esperan un pago compatible. La búsqueda dura hasta cinco minutos.",
   },
   revision: {
     label: "Por revisar",
     title: "Casos por revisar",
     icon: CircleAlert,
     color: "bg-amber-50 text-amber-700",
-    help: "Comprueba en Nequi los avisos ambiguos, antiguos o posiblemente duplicados.",
+    help: "Pagos que necesitan una comprobación, por ejemplo, si dos clientes coinciden con el mismo envío o el aviso parece repetido.",
   },
   banco: {
     label: "Banco de hoy",
     title: "Historial del banco",
     icon: Landmark,
     color: "bg-violet-50 text-violet-700",
-    help: "Todos los avisos según cuándo llegaron al servidor, incluso los anulados.",
+    help: "Aquí ves todos los avisos que llegaron de Nequi en la fecha elegida, incluso los que no tienen solicitud.",
   },
 };
 type Section = keyof typeof sections;
@@ -86,7 +85,6 @@ type Entry = {
   apellidos: string | null;
   monto: number;
   fecha_deteccion: string;
-  fecha_recepcion: string;
   estado: string;
   solicitud: string | null;
   evento: string | null;
@@ -94,17 +92,9 @@ type Entry = {
   titular: string | null;
   fecha: string;
   vence: string;
-  creado: string;
   automatico: boolean;
-  motivo: string | null;
-  fecha_coincidencia: string | null;
-  fecha_anulacion: string | null;
-  revertida: boolean;
-  etiqueta: string;
   candidatos: Candidate[];
-  recarga_id: string | null;
 };
-type Change = { fecha: string; accion: string; anterior: string | null; nuevo: string; admin_id: string | null };
 type Report = {
   items: Entry[];
   total: number;
@@ -170,6 +160,152 @@ function form(e: FormEvent<HTMLFormElement>) {
   return Object.fromEntries(new FormData(e.currentTarget).entries());
 }
 
+function ReviewPayment({
+  row,
+  busy,
+  execute,
+  close,
+}: {
+  row: Entry;
+  busy: boolean;
+  execute: (action: string, body: object, question?: string) => Promise<void>;
+  close: () => void;
+}) {
+  const locked = row.estado === "VERIFICADO";
+  return (
+    <div className="space-y-4 break-words text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <h2 id="review-title" className="text-xl font-bold">
+          Revisar pago
+        </h2>
+        <button className={secondary} disabled={busy} onClick={close}>
+          Cerrar
+        </button>
+      </div>
+      <p className="font-bold">
+        {row.nombre_emisor} · {format(row.monto)}
+      </p>
+      {row.estado === "POSIBLE_DUPLICADO" ? (
+        <p>Hay otro aviso cercano con el mismo nombre e importe. Comprueba si hubo dos ingresos distintos en Nequi.</p>
+      ) : row.candidatos.length > 1 ? (
+        <p>Varias solicitudes coinciden. Verifica a quién pertenece el pago antes de elegir una.</p>
+      ) : !row.candidatos.length ? (
+        <p>Este aviso no tiene una solicitud vigente compatible. No se ha acreditado saldo.</p>
+      ) : null}
+      {!locked && (
+        <form
+          className="grid gap-2 sm:grid-cols-2"
+          onSubmit={(e) => {
+            const b = form(e);
+            void execute("clasificar", { id: row.evento, ...b });
+          }}
+        >
+          <p className="sm:col-span-2">
+            Confirma los nombres y apellidos del emisor con información fiable. Si hay dudas, deja el caso en revisión.
+          </p>
+          <input
+            name="given"
+            required
+            placeholder="Nombres confirmados"
+            aria-label="Nombres confirmados"
+            defaultValue={row.nombres || ""}
+            className={field}
+          />
+          <input
+            name="family"
+            required
+            placeholder="Apellidos confirmados"
+            aria-label="Apellidos confirmados"
+            defaultValue={row.apellidos || ""}
+            className={field}
+          />
+          <button disabled={busy} className={secondary}>
+            Comprobar coincidencias
+          </button>
+        </form>
+      )}
+      {row.candidatos.length > 0 && (
+        <form
+          className="grid gap-3 rounded-xl bg-slate-50 p-4"
+          key={row.estado + row.candidatos.map((c) => c.id).join("")}
+          onSubmit={(e) => {
+            const b = form(e);
+            void execute(
+              "verificar",
+              {
+                id: row.evento,
+                amount: Number(b.amount),
+                requestId: b.requestId,
+                reference: b.reference,
+                confirmed: b.checked === "on",
+              },
+              "¿Confirmas el movimiento en tu cuenta Nequi y el cliente elegido? Esta acción reserva la referencia.",
+            );
+          }}
+        >
+          <strong>{locked ? "Solicitud vinculada" : "Solicitudes por revisar"}</strong>
+          {row.candidatos.map((s) => (
+            <label key={s.id} className="flex items-start gap-2">
+              {!locked && <input required name="requestId" type="radio" value={s.id} />}
+              <span>
+                {s.nombres} {s.apellidos} · {s.cliente} · {date(s.fecha)} · {s.id.slice(0, 8)}
+              </span>
+            </label>
+          ))}
+          {!locked && row.nombres && (
+            <>
+              <p>
+                Comprueba en Nequi que el ingreso es directo, pertenece a este cliente y no se acreditó antes por otro
+                canal.
+              </p>
+              <input
+                name="reference"
+                required
+                autoComplete="off"
+                placeholder="Referencia real del banco"
+                aria-label="Referencia del banco"
+                className={field}
+              />
+              <input
+                name="amount"
+                inputMode="numeric"
+                pattern="[1-9][0-9]{3,7}"
+                maxLength={8}
+                required
+                placeholder="Monto que muestra el banco"
+                aria-label="Monto del banco"
+                className={field}
+              />
+              <label>
+                <input required name="checked" type="checkbox" /> Comprobé el ingreso en mi cuenta Nequi y la
+                titularidad del envío.
+              </label>
+              <button className={button} disabled={busy}>
+                Registrar verificación bancaria
+              </button>
+            </>
+          )}
+        </form>
+      )}
+      {row.estado === "VERIFICADO" && (
+        <button
+          disabled={busy}
+          className={button}
+          onClick={() =>
+            execute(
+              "acreditar",
+              { id: row.evento },
+              "¿Acreditar " + format(row.monto) + " al cliente " + row.candidatos[0]?.cliente + "?",
+            )
+          }
+        >
+          Acreditar {format(row.monto)}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export default function MonitorPage() {
   const [section, setSection] = useState<Section>("recargas");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -183,8 +319,7 @@ export default function MonitorPage() {
   const [report, setReport] = useState<Report>();
   const [checkedAt, setCheckedAt] = useState(0);
   const [page, setPage] = useState(1);
-  const [open, setOpen] = useState("");
-  const [changes, setChanges] = useState<Change[]>([]);
+  const [reviewing, setReviewing] = useState<Entry | null>(null);
   const [revision, setRevision] = useState(0);
   const [message, setMessage] = useState("");
   const [pairCode, setPairCode] = useState("");
@@ -226,7 +361,7 @@ export default function MonitorPage() {
   }, [filter, section, page, revision]);
 
   useEffect(() => {
-    if (!report || open || busy || settingsOpen || cancelling || loading || error) return;
+    if (!report || reviewing || busy || settingsOpen || cancelling || loading || error) return;
     const next = report.items
       .filter((x) => x.solicitud && x.estado === "PENDIENTE")
       .map((x) => Date.parse(x.vence) - offset - Date.now() + 200);
@@ -239,21 +374,11 @@ export default function MonitorPage() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", update);
     };
-  }, [report, offset, open, busy, settingsOpen, cancelling, loading, error, refresh]);
+  }, [report, offset, reviewing, busy, settingsOpen, cancelling, loading, error, refresh]);
 
-  const eventId = report?.items.find((x) => x.id === open)?.evento;
   useEffect(() => {
-    if (!eventId) return;
-    const controller = new AbortController();
-    adminFetch<{ history: Change[] }>(endpoint, { action: "historial", id: eventId }, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) setChanges(res.history);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) setMessage(errorText(err));
-      });
-    return () => controller.abort();
-  }, [eventId, revision]);
+    if (cancelling || reviewing) modal.current?.showModal();
+  }, [cancelling, reviewing]);
 
   async function execute(action: string, body: object, question?: string) {
     if (busy || (question && !window.confirm(question))) return;
@@ -266,29 +391,25 @@ export default function MonitorPage() {
         setCopied(false);
       }
       if (action === "revocar") setPairCode("");
-      if (action === "anular") {
-        modal.current?.close();
-        setCancelling(null);
-      }
-      if (["anular", "acreditar", "clasificar"].includes(action)) setOpen("");
+      if (modal.current?.open) modal.current.close();
+      setLoading(true);
       setMessage(
-        action === "anular"
-          ? result.reversed
-            ? "Recarga anulada y saldo descontado."
-            : "Anulación registrada. El saldo sigue igual."
-          : action === "verificar"
-            ? "Movimiento verificado. Aún falta acreditar."
-            : action === "acreditar"
-              ? "Saldo acreditado y registrado en la billetera."
-              : "Cambios guardados.",
+        action === "anular" && !cancelling
+          ? "Pago retirado de Disponibles. Quedó anulado en el historial del banco."
+          : action === "anular"
+            ? result.reversed
+              ? "Recarga anulada y saldo descontado."
+              : "Anulación registrada. El saldo sigue igual."
+            : action === "verificar"
+              ? "Movimiento verificado. Aún falta acreditar."
+              : action === "acreditar"
+                ? "Saldo acreditado y registrado en la billetera."
+                : "Cambios guardados.",
       );
       refresh();
     } catch (err) {
       setError(errorText(err));
-      if (action === "anular") {
-        modal.current?.close();
-        setCancelling(null);
-      }
+      if (action === "anular") modal.current?.close();
     } finally {
       setBusy(false);
     }
@@ -298,7 +419,6 @@ export default function MonitorPage() {
     setSection(tab);
     setFilter(values);
     setPage(index);
-    setOpen("");
     setError("");
     setMessage("");
     setReport(undefined);
@@ -642,7 +762,7 @@ export default function MonitorPage() {
           />
           {stateOptions[section].length > 1 && (
             <select name="state" aria-label="Estado" defaultValue={filter.state} className={field + " max-w-full"}>
-              <option value="">Todos los estados</option>
+              <option value="">Estado (todos)</option>
               {stateOptions[section].map((k) => (
                 <option key={k} value={k}>
                   {k === "PENDIENTE" ? (requestList ? "Buscando" : "Disponible") : labels[k]}
@@ -696,247 +816,75 @@ export default function MonitorPage() {
           </div>
         )}
         {report?.items.map((row) => {
-          const expanded = row.id === open;
-          const locked = ["ACREDITADO", "DESCARTADO", "VERIFICADO"].includes(row.estado);
-          const canVoid = !["DESCARTADO", "VENCIDA"].includes(row.estado);
           const waiting = row.estado === "PENDIENTE" && row.solicitud;
+          const available = row.estado === "PENDIENTE" && row.evento && !row.solicitud;
+          const canVoid = !["DESCARTADO", "VENCIDA"].includes(row.estado);
           const oldNotice =
-            row.estado === "PENDIENTE" &&
-            !row.solicitud &&
+            available &&
             (Date.parse(row.fecha_deteccion) < checkedAt - report.settings.vigencia_minutos * 60000 ||
               Date.parse(row.fecha_deteccion) < Date.parse(report.settings.automatico_desde || ""));
+          const needsReview =
+            row.evento &&
+            ["REVISION_MANUAL", "POSIBLE_DUPLICADO", "COINCIDENCIA_ENCONTRADA", "VERIFICADO"].includes(row.estado);
           return (
-            <article key={row.id} className="border-b border-slate-100 last:border-0">
-              <div
-                className={
-                  "flex flex-wrap items-center gap-3 px-5 py-4 sm:px-6 " +
-                  (expanded ? "bg-blue-50/50" : "hover:bg-slate-50/60")
-                }
-              >
-                <button
-                  type="button"
-                  className="grid min-w-0 flex-1 basis-full sm:basis-[460px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-left md:grid-cols-[minmax(0,1fr)_auto_auto_20px] md:gap-x-5"
-                  aria-expanded={expanded}
-                  onClick={() => {
-                    setChanges([]);
-                    setOpen(expanded ? "" : row.id);
-                  }}
-                >
-                  <span className="min-w-0">
-                    <span className="block break-words text-sm font-bold">
-                      {requestList ? row.titular : row.nombre_emisor}
-                    </span>
-                    {row.cliente && (
-                      <span className="mt-0.5 block break-all text-xs text-slate-600">{row.cliente}</span>
-                    )}
-                    <span className="mt-1 block text-xs text-slate-500">
-                      {date(row.fecha)} · {row.id.slice(0, 8)}
-                    </span>
+            <article
+              key={row.id}
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 border-b border-slate-100 px-5 py-4 last:border-0 sm:px-6 md:grid-cols-[minmax(0,1fr)_auto_auto_auto] md:gap-x-5"
+            >
+              <div className="min-w-0">
+                <span className="block break-words text-sm font-bold">
+                  {requestList ? row.titular : row.nombre_emisor}
+                </span>
+                {row.cliente && <span className="mt-0.5 block break-all text-xs text-slate-600">{row.cliente}</span>}
+                <span className="mt-1 block text-xs text-slate-500">
+                  {date(row.fecha)} · {row.id.slice(0, 8)}
+                </span>
+              </div>
+              <div className="text-right">
+                <strong className="block text-base font-extrabold tabular-nums">{format(row.monto)}</strong>
+                {row.automatico && <span className="text-xs text-slate-500">Automática</span>}
+                {oldNotice && <span className="text-xs text-amber-800">Fuera de plazo</span>}
+                {waiting && (
+                  <span className="text-xs font-bold text-blue-700">
+                    <MatchCountdown deadline={row.vence} offset={offset} />
                   </span>
-                  <span className="text-right">
-                    <strong className="block text-base font-extrabold tabular-nums">{format(row.monto)}</strong>
-                    {row.automatico && <span className="text-xs text-slate-500">Automática</span>}
-                    {oldNotice && <span className="text-xs text-amber-800">Fuera de plazo</span>}
-                    {waiting && (
-                      <span className="text-xs font-bold text-blue-700">
-                        <MatchCountdown deadline={row.vence} offset={offset} />
-                      </span>
-                    )}
-                  </span>
-                  <span className={"w-fit rounded-full px-3 py-1.5 text-xs font-bold " + statusStyle(row.estado)}>
-                    {row.estado === "ACREDITADO" && <Check className="mr-1 inline" size={13} />}
-                    {status(row)}
-                  </span>
-                  <ChevronDown
-                    className={"justify-self-end text-slate-400 transition-transform " + (expanded ? "rotate-180" : "")}
-                    size={17}
-                  />
-                </button>
+                )}
+              </div>
+              <span className={"w-fit rounded-full px-3 py-1.5 text-xs font-bold " + statusStyle(row.estado)}>
+                {row.estado === "ACREDITADO" && <Check className="mr-1 inline" size={13} />}
+                {status(row)}
+              </span>
+              <div className="flex flex-wrap justify-end gap-2 md:min-w-24">
+                {needsReview && (
+                  <button
+                    type="button"
+                    className="rounded-xl border border-blue-200 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50"
+                    disabled={busy || loading}
+                    onClick={() => {
+                      setError("");
+                      setReviewing(row);
+                    }}
+                  >
+                    Revisar
+                  </button>
+                )}
                 {canVoid && (
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || loading}
                     onClick={() => {
-                      setCancelling(row);
-                      modal.current?.showModal();
+                      if (available) {
+                        void execute("anular", { id: row.evento, kind: "banco", expected: "PENDIENTE" });
+                      } else {
+                        setCancelling(row);
+                      }
                     }}
-                    className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-rose-100 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-100 px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
                   >
                     <Ban size={14} /> Anular
                   </button>
                 )}
               </div>
-              {expanded && (
-                <div className="space-y-4 break-words bg-slate-50 px-5 py-5 text-sm sm:px-6">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {row.solicitud && (
-                      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                        <p className="text-xs font-semibold text-slate-500">Solicitud · {row.solicitud.slice(0, 8)}</p>
-                        <p className="mt-1 font-semibold">{row.titular}</p>
-                        <p className="break-all">{row.cliente}</p>
-                        <p className="mt-1 text-xs text-slate-500">{date(row.creado)}</p>
-                      </div>
-                    )}
-                    {row.etiqueta && (
-                      <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                        <p className="text-xs font-semibold text-slate-500">Aviso Nequi · {row.etiqueta}</p>
-                        <p className="mt-1 font-semibold">{row.nombre_emisor}</p>
-                        <p className="text-xs text-slate-500">Detectado · {date(row.fecha_deteccion)}</p>
-                        <p className="text-xs text-slate-500">Recibido · {date(row.fecha_recepcion)}</p>
-                        {row.fecha_coincidencia && (
-                          <p className="mt-1 text-xs font-bold text-emerald-700">
-                            Match · {date(row.fecha_coincidencia)}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  {row.motivo && (
-                    <p className="rounded-xl bg-rose-50 p-3 text-rose-900">
-                      {date(row.fecha_anulacion)} · {row.revertida ? "Saldo descontado" : "Sin cambio de saldo"} ·{" "}
-                      {row.motivo}
-                    </p>
-                  )}
-                  {row.estado === "VENCIDA" && (
-                    <p>
-                      Terminó la búsqueda de cinco minutos. El cliente puede crear otra solicitud sin repetir el pago.
-                    </p>
-                  )}
-                  {row.evento && !["ACREDITADO", "DESCARTADO"].includes(row.estado) && (
-                    <details open={section === "revision" || row.estado === "VERIFICADO"}>
-                      <summary className="cursor-pointer font-semibold text-blue-700">
-                        Revisión manual de excepciones
-                      </summary>
-                      <div className="mt-4 space-y-3">
-                        {!locked && (
-                          <form
-                            className="grid gap-2 sm:grid-cols-2"
-                            onSubmit={(e) => {
-                              const b = form(e);
-                              void execute("clasificar", { id: row.evento, ...b });
-                            }}
-                          >
-                            <p className="sm:col-span-2">
-                              Confirma los nombres y apellidos del emisor con información fiable. Si hay dudas, deja el
-                              caso en revisión.
-                            </p>
-                            <input
-                              name="given"
-                              required
-                              placeholder="Nombres confirmados"
-                              aria-label="Nombres confirmados"
-                              defaultValue={row.nombres || ""}
-                              className={field}
-                            />
-                            <input
-                              name="family"
-                              required
-                              placeholder="Apellidos confirmados"
-                              aria-label="Apellidos confirmados"
-                              defaultValue={row.apellidos || ""}
-                              className={field}
-                            />
-                            <button disabled={busy} className={secondary}>
-                              Comprobar coincidencias
-                            </button>
-                          </form>
-                        )}
-                        {row.candidatos.length > 0 && (
-                          <form
-                            className="grid gap-3 rounded-xl bg-slate-50 p-4"
-                            key={row.estado + row.candidatos.map((c) => c.id).join("")}
-                            onSubmit={(e) => {
-                              const b = form(e);
-                              void execute(
-                                "verificar",
-                                {
-                                  id: row.evento,
-                                  amount: Number(b.amount),
-                                  requestId: b.requestId,
-                                  reference: b.reference,
-                                  confirmed: b.checked === "on",
-                                },
-                                "¿Confirmas el movimiento en tu cuenta Nequi y el cliente elegido? Esta acción reserva la referencia.",
-                              );
-                            }}
-                          >
-                            <strong>{locked ? "Solicitud vinculada" : "Solicitudes por revisar"}</strong>
-                            {row.candidatos.map((s) => (
-                              <label key={s.id} className="flex items-start gap-2">
-                                {!locked && <input required name="requestId" type="radio" value={s.id} />}
-                                <span>
-                                  {s.nombres} {s.apellidos} · {s.cliente} · {date(s.fecha)} · {s.id.slice(0, 8)}
-                                </span>
-                              </label>
-                            ))}
-                            {!locked && row.nombres && (
-                              <>
-                                <p>
-                                  Comprueba en Nequi que el ingreso es directo, pertenece a este cliente y no se
-                                  acreditó antes por otro canal.
-                                </p>
-                                <input
-                                  name="reference"
-                                  required
-                                  autoComplete="off"
-                                  placeholder="Referencia real del banco"
-                                  aria-label="Referencia del banco"
-                                  className={field}
-                                />
-                                <input
-                                  name="amount"
-                                  inputMode="numeric"
-                                  pattern="[1-9][0-9]{3,7}"
-                                  maxLength={8}
-                                  required
-                                  placeholder="Monto que muestra el banco"
-                                  aria-label="Monto del banco"
-                                  className={field}
-                                />
-                                <label>
-                                  <input required name="checked" type="checkbox" /> Comprobé el ingreso en mi cuenta
-                                  Nequi y la titularidad del envío.
-                                </label>
-                                <button className={button} disabled={busy}>
-                                  Registrar verificación bancaria
-                                </button>
-                              </>
-                            )}
-                          </form>
-                        )}
-                        {row.estado === "VERIFICADO" && (
-                          <button
-                            disabled={busy}
-                            className={button}
-                            onClick={() =>
-                              execute(
-                                "acreditar",
-                                { id: row.evento },
-                                "¿Acreditar " + format(row.monto) + " al cliente " + row.candidatos[0]?.cliente + "?",
-                              )
-                            }
-                          >
-                            Acreditar {format(row.monto)}
-                          </button>
-                        )}
-                      </div>
-                    </details>
-                  )}
-                  {row.evento && (
-                    <div className="space-y-1">
-                      <h4 className="font-semibold">Historial del aviso</h4>
-                      {changes.map((h, i) => (
-                        <p key={i} className="text-xs text-slate-600">
-                          {date(h.fecha)} · {h.accion.replaceAll("_", " ")} · {labels[h.anterior || ""] || "Inicio"} →{" "}
-                          {labels[h.nuevo] || h.nuevo}
-                          {" · "}
-                          {h.admin_id ? "Admin " + h.admin_id.slice(0, 8) : "Sistema"}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </article>
           );
         })}
@@ -964,12 +912,25 @@ export default function MonitorPage() {
       <dialog
         ref={modal}
         className="m-auto w-[calc(100%-2rem)] max-w-md rounded-3xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/50"
-        aria-labelledby="void-title"
-        onClose={() => setCancelling(null)}
+        aria-labelledby={reviewing ? "review-title" : "void-title"}
+        onClose={() => {
+          setCancelling(null);
+          setReviewing(null);
+        }}
         onCancel={(e) => {
           if (busy) e.preventDefault();
         }}
       >
+        {reviewing && (
+          <>
+            {error && (
+              <p className="mb-3 text-sm text-rose-700" role="alert">
+                {error}
+              </p>
+            )}
+            <ReviewPayment row={reviewing} busy={busy} execute={execute} close={() => modal.current?.close()} />
+          </>
+        )}
         {cancelling && (
           <form
             className="space-y-4"
