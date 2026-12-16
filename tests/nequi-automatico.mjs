@@ -252,6 +252,25 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
   assert.equal(await state(different),"PENDIENTE");
   assert.equal(await cash(repeat),7625);
   console.log("OK misma cuenta, 3 solicitudes, 1 abono, 2 vencimientos, DÁNA y Danna");
+  const extra = await client();
+  const firstExtra = await ask(extra, 7361, "Mario León", "Pérez");
+  const short = send(7361,uuid(),"MARIO LEON");
+  await call("notificaciones",short);
+  await call("notificaciones",short);
+  assert.equal((await lookup(short)).recarga_id,firstExtra);
+  assert.equal(await cash(extra),7361);
+  await call("notificaciones",send(7362,uuid(),"MARIO LEON"));
+  await ask(extra,7362,"Mario Leonn","Pérez");
+  assert.equal(await cash(extra),7361);
+  await ask(extra,7362,"Mario León","Pérez");
+  assert.equal(await cash(extra),14723);
+  const rival = await client();
+  await ask(extra,7363,"Mario León","Pérez");
+  await ask(rival,7363,"Mario","León");
+  await call("notificaciones",send(7363,uuid(),"MARIO LEON"));
+  assert.equal(await cash(extra),14723);
+  assert.equal(await cash(rival),0);
+  console.log("OK apellido adicional, ambos órdenes, reenvío, letra distinta y dos cuentas");
   const first = await board("recargas"),
     next = await board("recargas", null, null, 2);
   assert.ok(first.total > 15 && next.items.length > 0);
