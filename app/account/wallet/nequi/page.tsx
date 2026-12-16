@@ -86,7 +86,7 @@ export default function NequiRequest() {
     if (busy || inFlight.current || !destination) return;
     const words = sender.normalize("NFC").replace(/[.,;:¡!¿?"“”()/’'–—-]+/gu, " ").trim().split(/\s+/);
     if (words.length < 2) {
-      setMessage("Escribe al menos un nombre y un apellido de quien transfirió.");
+      setMessage("Escribe al menos dos palabras distintas del nombre de quien transfirió.");
       return;
     }
     // Mantener el contrato de la API y conservar todas las palabras del titular.
@@ -130,7 +130,7 @@ export default function NequiRequest() {
             {copied ? <Check size={16}/> : <Copy size={16}/>} {copied ? "Copiado" : "Copiar"}
           </button>
         </div>
-        <p className="mt-4 text-sm leading-6 text-white/80">Después de enviar el dinero, solicita el saldo con el nombre del titular de la cuenta Nequi de origen y el monto exacto. {data?.settings.automatico ? "Si hay una coincidencia única, el saldo se acredita al instante." : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
+        <p className="mt-4 text-sm leading-6 text-white/80">Después de enviar el dinero, solicita el saldo con el nombre del titular de la cuenta Nequi de origen y el monto exacto. {data?.settings.automatico ? "Si coinciden al menos dos palabras distintas del nombre del titular y el monto exacto, el saldo se acredita automáticamente cuando hay un único pago compatible para tu cuenta." : "La acreditación automática está en pausa. El equipo revisará tu pago."}</p>
       </> : <p className="mt-3 text-sm leading-6 text-amber-200" role="status">
         {loadError ? "No pudimos consultar el servicio. Actualiza antes de enviar dinero." :
           data ? "Las nuevas recargas están en pausa. Espera a que aparezca el número de destino antes de transferir." :

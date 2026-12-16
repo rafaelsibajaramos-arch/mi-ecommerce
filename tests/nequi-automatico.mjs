@@ -249,8 +249,32 @@ export async function checkAuto({ service, scalar, call, send, lookup, state, ad
   await ask(repeat,7626,"Danna Gabriela","Navarro");
   const different=send(7626);
   await call("notificaciones",different);
-  assert.equal(await state(different),"PENDIENTE");
-  assert.equal(await cash(repeat),7625);
+  // Danna no coincide con Dana, pero Gabriela y Navarro sí.
+  assert.equal(await state(different),"ACREDITADO");
+  assert.equal(await cash(repeat),15251);
+  const flexible = await client();
+  for (const [value,given,family,sender] of [
+    [7411,"Mario Luis","Otro","LUIS MARIO LEON PEREZ"],
+    [7412,"Otro","Pérez León","MARIO LUIS LEON PEREZ"],
+    [7413,"Mario","Pérez","MARIO LUIS LEON PEREZ"],
+    [7414,"Mario León","Rosado","MARIO LEON"],
+    [7415,"Mario León","Mario","MARIO LEON"]
+  ]) {
+    const id = await ask(flexible,value,given,family);
+    const notice = send(value,uuid(),sender);
+    await call("notificaciones",notice);
+    assert.equal((await lookup(notice)).recarga_id,id);
+  }
+  await assert.rejects(ask(flexible,7416,"Mario","Mario"),/INVALID/);
+  await ask(flexible,7417,"Danna","Navarro");
+  const oneWord = send(7417,uuid(),"DANA NAVARRO");
+  await call("notificaciones",oneWord);
+  assert.equal(await state(oneWord),"PENDIENTE");
+  await ask(flexible,7418,"Laura Sofia","Otra");
+  const wrongAmount = send(7419,uuid(),"LAURA SOFIA");
+  await call("notificaciones",wrongAmount);
+  assert.equal(await state(wrongAmount),"PENDIENTE");
+  console.log("OK dos palabras distintas en cualquier posición e importe exacto");
   console.log("OK misma cuenta, 3 solicitudes, 1 abono, 2 vencimientos, DÁNA y Danna");
   const extra = await client();
   const firstExtra = await ask(extra, 7361, "Mario León", "Pérez");

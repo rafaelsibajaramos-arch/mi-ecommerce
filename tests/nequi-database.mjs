@@ -67,6 +67,7 @@ try {
   assert.equal(await scalar("select plazo_minutos from nequi_solicitudes where monto=2018"),5);
   await pool.query("begin;"+readFileSync("supabase/migrations/20261215155914_nequi_solicitudes_misma_cuenta.sql","utf8")+"commit;");
   await pool.query("begin;"+readFileSync("supabase/migrations/20261216114345_nequi_apellido_adicional.sql","utf8")+"commit;");
+  await pool.query("begin;"+readFileSync("supabase/migrations/20261216115102_nequi_dos_coincidencias.sql","utf8")+"commit;");
   // Con la automatización en pausa se mantiene la revisión de casos excepcionales.
   await service.query("update nequi_config set automatico_desde=null");
   await assert.rejects(service.query("insert into wallet_topups(provider,status) values ('BREB_LLAVES','PENDING')"),/BREB_PAUSED/);

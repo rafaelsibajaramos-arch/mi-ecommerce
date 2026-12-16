@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
   if (!exact(body, ["attempt","given","family","amount"]) || !isUuid(body.attempt) ||
       !validAmount(body.amount, 1000, 99999999)) return fail("Ingresa el monto exacto en pesos desde $1.000.");
   const given = nameField(body.given), family = nameField(body.family);
-  if (!given || !family) return fail("Escribe los nombres y apellidos del emisor por separado.");
+  if (!given || !family) return fail("Escribe al menos dos palabras distintas del nombre de quien transfirió.");
   const { data, error } = await db.rpc("nq_solicitar", {
     p_user: user.id, p_intento: body.attempt, p_nombres: given, p_apellidos: family, p_monto: body.amount,
   });
